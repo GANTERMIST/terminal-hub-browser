@@ -10,6 +10,10 @@
   const candidateSelector = 'a[href],button,input,textarea,select,summary,[role="button"],[role="link"]';
   let binding = null;
   let snapshot = null;
+  let attachment = null;
+  let attachmentTimer;
+  const maxAttachment = 100*1024*1024;
+  const chunkSize = 2*1024*1024;
 
   function assert(condition, message) {
     if (!condition) throw new Error(message);
@@ -226,22 +230,61 @@
       const url=new URL(el.href,el.ownerDocument.location.href);
       assert(url.protocol==='https:'&&url.origin===location.origin&&!url.username&&!url.password,'Only same-origin HTTPS downloads are supported.');
       return {url:url.href};
-    }else if(kind==='upload'){
-      const f=params.file;
-      assert(f&&location.protocol==='https:'&&f.origin===location.origin&&el.ownerDocument.location.origin===location.origin,'File permission does not match this page.');
-      assert(!el.form||new URL(el.form.action,el.ownerDocument.location.href).origin===location.origin,'Cross-origin upload form is not permitted.');
-      assert(typeof f.name==='string'&&Number.isSafeInteger(f.size)&&f.size>=0&&f.size<=5*1024*1024,'Invalid file.');
-      const raw=atob(f.base64);
-      assert(raw.length===f.size,'File length mismatch.');
-      const bytes=Uint8Array.from(raw,c=>c.charCodeAt(0));
-      const transfer=new w.DataTransfer();
-      transfer.items.add(new w.File([bytes],f.name,{type:f.type}));
-      assert(Date.now()<until,'Command expired.');
-      el.files=transfer.files;
-      emit(el,'input');emit(el,'change');
-      return {status:'attached',filename:f.name,size:f.size,label:preview.label};
     }
     return {status:'executed',label:preview.label};
+  }
+
+  function clearAttachment(){
+    clearTimeout(attachmentTimer);
+    attachmentTimer=undefined;
+    attachment=null;
+  }
+  function verifiedFileControl(saved,origin){
+    const el=saved?.element, preview=el&&describe(el);
+    assert(preview?.kind==='upload'&&preview.signature===saved.signature,'File control changed or is not visible.');
+    assert(location.protocol==='https:'&&origin===location.origin&&el.ownerDocument.location.origin===origin,'File permission does not match this page.');
+    assert(!el.form||new URL(el.form.action,el.ownerDocument.location.href).origin===origin,'Cross-origin upload form is not permitted.');
+    return {el,preview};
+  }
+  function receiveAttachment(operation,params,until){
+    const id=params.transfer_id;
+    assert(typeof id==='string'&&/^[a-f0-9-]{36}$/.test(id),'Invalid transfer ID.');
+    if(operation==='upload_abort'){
+      if(attachment?.id===id)clearAttachment();
+      return {aborted:true};
+    }
+    if(operation==='upload_begin'){
+      clearAttachment();
+      assert(snapshot?.id===params.snapshot_id,'Snapshot expired. Obtain a fresh browser_snapshot.');
+      const saved=snapshot.refs.get(params.ref),f=params.file;
+      assert(f&&typeof f.name==='string'&&f.name.length>0&&f.name.length<=260&&!/[/\\\u0000-\u001f]/.test(f.name)&&typeof f.type==='string'&&f.type.length<=120&&Number.isSafeInteger(f.size)&&f.size>=0&&f.size<=maxAttachment,'Invalid file metadata.');
+      verifiedFileControl(saved,f.origin);
+      attachment={id,saved,file:f,received:0,parts:[],expires:Date.now()+45_000};
+      attachmentTimer=setTimeout(clearAttachment,45_000);
+      snapshot=null;
+      return {received:0};
+    }
+    const a=attachment;
+    assert(a&&a.id===id&&Date.now()<a.expires,'Transfer expired or missing.');
+    if(operation==='upload_chunk'){
+      const length=Math.min(chunkSize,a.file.size-a.received);
+      assert(params.offset===a.received&&length>0&&typeof params.base64==='string'&&params.base64.length===4*Math.ceil(length/3),'Invalid attachment slice.');
+      const data=typeof Uint8Array.fromBase64==='function'?Uint8Array.fromBase64(params.base64):Uint8Array.from(atob(params.base64),c=>c.charCodeAt(0));
+      assert(data.length===length,'File slice length mismatch.');
+      a.parts.push(new Blob([data]));a.received+=length;
+      return {received:a.received};
+    }
+    assert(operation==='upload_commit'&&a.received===a.file.size,'Incomplete file.');
+    const {el,preview}=verifiedFileControl(a.saved,a.file.origin);
+    const w=el.ownerDocument.defaultView;
+    const transfer=new w.DataTransfer();
+    transfer.items.add(new w.File(a.parts,a.file.name,{type:a.file.type}));
+    const result={status:'attached',filename:a.file.name,size:a.file.size,label:preview.label};
+    assert(Date.now()<until,'Command expired.');
+    clearAttachment();
+    el.files=transfer.files;
+    emit(el,'input');emit(el,'change');
+    return result;
   }
 
   function findControls(params){
@@ -278,13 +321,17 @@
     assert(location.href === message.href, 'Адрес вкладки изменился. Получите новый снимок.');
     if (message.operation === 'bind') {
       binding = { id: message.grantId, href: message.href };
+      clearAttachment();
       snapshot = null;
       return { bound: true };
     }
     assert(binding?.id === message.grantId && binding.href === location.href, 'Доступ к этому документу завершён.');
     if (message.operation === 'snapshot') return takeSnapshot(message.snapshotId);
     if (message.operation === 'read') return readPage(message.params);
-    if (['click','fill','select','check','press','upload','download_link'].includes(message.operation)) return act(message.operation,message.params,message.until);
+    if (['upload_begin','upload_chunk','upload_commit','upload_abort'].includes(message.operation)) {
+      try{return receiveAttachment(message.operation,message.params,message.until)}catch(e){clearAttachment();throw e}
+    }
+    if (['click','fill','select','check','press','download_link'].includes(message.operation)) return act(message.operation,message.params,message.until);
     if (message.operation === 'find') return findControls(message.params);
     if (message.operation === 'extract') return extractTables(message.params);
     if (message.operation === 'scroll') {

@@ -1,5 +1,6 @@
 import { extraTools, safeHttpsOrigin } from './extra-rules.mjs';
-import { listStaged, readStaged, uploadAllowed, listFolder } from './vault.mjs';
+import { listStaged, readStaged, uploadAllowed, listFolder, sourceStillAllowed } from './vault.mjs';
+import {transferFile} from './upload-transfer.mjs';
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
 const referenceOps=new Set(['click','fill','select','check','press','upload','download']);
 const journal=[];
@@ -86,10 +87,13 @@ export async function executeExtra(ctx,current,command) {
     const target=await freshTarget(ctx,current,command),origin=safeHttpsOrigin(target.href);
     if(!origin)throw Error('File attachment requires HTTPS.');
     const file=await readStaged(args.file_id,origin,args.path);
-    ctx.checkTime(current,command);
-    if(current.target!==target||(await ctx.getTab(target.tabId)).url!==target.href||!await uploadAllowed(origin))throw Error('Document or permission changed.');
-    // Bytes stay inside the browser extension, never sent through the MCP server.
-    return {...await ctx.callPage(current,target,'upload',command,{params:{...args,file}}),tab_id:target.tabId};
+    const guard=async()=>{
+      ctx.checkTime(current,command);
+      if(current.target!==target||current.tabId!==target.tabId||(await ctx.getTab(target.tabId)).url!==target.href||!await sourceStillAllowed(args.file_id,origin))throw Error('Document or file permission changed.');
+      ctx.checkTime(current,command);
+    };
+    const send=(op,params)=>ctx.callPage(current,target,op,command,{params});
+    return {...await transferFile({file,reference:{snapshot_id:args.snapshot_id,ref:args.ref},send,guard}),tab_id:target.tabId};
   }
   if(op==='batch'){
     const results=[];

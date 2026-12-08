@@ -1,3 +1,4 @@
+import { UPLOAD_DEADLINE_MS } from '../extension/extra-rules.mjs';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { prepareUpdate } from './update.mjs';
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
@@ -68,6 +69,13 @@ export async function startHost(caller, input = process.stdin, output = process.
     if (!socket.destroyed) socket.end(frame(result));
   }
 
+  function cancelJob(reason) {
+    if(!job)return;
+    const id=job.command.id;
+    if(!stopped)output.write(frame({type:'cancel',version:wireVersion,id}));
+    complete({ok:false,error:reason});
+  }
+
   function status() {
     return { ok: true, data: {
       bridgeRunning: true, connected: true, automationEnabled: enabled === true,
@@ -83,10 +91,12 @@ export async function startHost(caller, input = process.stdin, output = process.
     if (updateBusy) return deny('An extension update is in progress.');
     if (!enabled) return deny('Управление приостановлено в расширении.');
     if (job) return deny('Другая команда ещё выполняется. Повторите после её завершения.');
-    const command = { id: randomUUID(), op: request.op, args: request.args, until: Date.now() + deadlineMs };
+    const timeout=request.op==='upload'?UPLOAD_DEADLINE_MS:deadlineMs;
+    socket.setTimeout(timeout+1500);
+    const command = { id: randomUUID(), op: request.op, args: request.args, until: Date.now() + timeout };
     job = {
       socket, command, claimed: false,
-      timer: setTimeout(() => complete({ ok: false, error: 'Результат команды неизвестен. Проверьте вкладку перед повтором.' }), deadlineMs),
+      timer: setTimeout(() => cancelJob('Результат команды неизвестен. Проверьте вкладку перед повтором.'), timeout),
     };
     output.write(frame({ type: 'command', version: wireVersion, command }));
   }
@@ -97,7 +107,7 @@ export async function startHost(caller, input = process.stdin, output = process.
     socket.on('error', () => {});
     socket.on('close', () => {
       clients.delete(socket);
-      if (job?.socket === socket) complete({ ok: false, error: 'Клиент отключился.' });
+      if (job?.socket === socket) cancelJob('Клиент отключился.');
     });
     let received = false;
     readFrames(socket, (request) => {
@@ -133,7 +143,7 @@ export async function startHost(caller, input = process.stdin, output = process.
     if (message.version !== wireVersion || stopped) return;
     if (message.type === 'state' && typeof message.enabled === 'boolean') {
       enabled = message.enabled;
-      if (!enabled) complete({ ok: false, error: 'Управление приостановлено.' });
+      if (!enabled) cancelJob('Управление приостановлено.');
       publishing ??= publish();
       void publishing.then(() => {
         if (!stopped) output.write(frame({ type: 'ready', version: wireVersion }));

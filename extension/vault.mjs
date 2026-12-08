@@ -89,10 +89,12 @@ export async function readStaged(id,origin,path){
     fileHandle=await dir.getFileHandle(parts.at(-1),{create:false});
   }else if(parts.length)throw Error('A selected file does not need a relative path');
   const f=await fileHandle.getFile();
-  if(f.size>MAX_STAGED_FILE)throw Error('File exceeds the current 5 MiB attachment limit');
-  const bytes=new Uint8Array(await f.arrayBuffer());
-  let raw='';
-  for(let i=0;i<bytes.length;i+=16384)raw+=String.fromCharCode(...bytes.subarray(i,i+16384));
-  if(!await uploadAllowed(origin)||!await request('readonly',s=>s.get(id)))throw Error('Permission revoked');
-  return {id,name:f.name,size:f.size,type:f.type.slice(0,120),origin,base64:btoa(raw)};
+  if(f.size>MAX_STAGED_FILE)throw Error('File exceeds the current 100 MiB attachment limit');
+  if(!await sourceStillAllowed(id,origin))throw Error('Permission revoked');
+  return {id,name:f.name,size:f.size,type:f.type.slice(0,120),origin,blob:f};
+}
+export async function sourceStillAllowed(id,origin){
+  if(!await uploadAllowed(origin))return false;
+  const entry=await request('readonly',s=>s.get(id));
+  return !!entry&&await entry.handle.queryPermission({mode:'read'})==='granted';
 }

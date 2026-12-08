@@ -1,3 +1,4 @@
+import { UPLOAD_DEADLINE_MS } from '../extension/extra-rules.mjs';
 import { spawn } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { createConnection } from 'node:net';
@@ -27,7 +28,7 @@ async function contact(operation, args, signal) {
       signal.removeEventListener('abort', abort);
       if (!finished) reject(Object.assign(new Error('Мост закрыл соединение.'), { sent }));
     });
-    socket.setTimeout(14_000, () => socket.destroy(new Error('Мост не ответил вовремя.')));
+    socket.setTimeout(operation==='upload'?UPLOAD_DEADLINE_MS+2500:14_000, () => socket.destroy(new Error('Мост не ответил вовремя.')));
     readFrames(socket, (message) => {
       finished = true;
       resolve(message);

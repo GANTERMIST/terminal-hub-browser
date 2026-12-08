@@ -62,6 +62,11 @@ function connect() {
       current.update.finish({ ok: message.ok, data: message.data, error: message.error });
       return;
     }
+    if(message.type==='cancel'&&isId(message.id)){
+      if(current.activeCommandId===message.id)current.cancelledCommandId=message.id;
+      if(current.claim?.id===message.id)current.claim.resolve(false);
+      return;
+    }
     if (message.type === 'ready') {
       connected = true;
       retryDelay = 1000;
@@ -85,6 +90,7 @@ function connect() {
 
 function checkTime(current, command) {
   if (!enabled || connection !== current || !connected) throw new Error('Управление приостановлено.');
+  if(current.cancelledCommandId===command.id)throw Error('Command cancelled.');
   if (Date.now() >= command.until) throw new Error('Срок выполнения команды истёк.');
   return command.until;
 }
@@ -293,6 +299,7 @@ async function processCommand(current, command) {
   if (!isId(command?.id)) return;
   let result;
   const started=Date.now();
+  current.activeCommandId=command.id;
   try {
     checkTime(current, command);
     if (!Number.isFinite(command.until) || command.op === 'status' || !validCommand(command.op, command.args)) {
@@ -310,6 +317,8 @@ async function processCommand(current, command) {
   } catch (error) {
     result = { ok: false, error: error.message.slice(0, 600) };
   }
+  current.activeCommandId=null;
+  if(current.cancelledCommandId===command.id)current.cancelledCommandId=null;
   recordCommand(command.op,started,result.ok);
   if (connection === current) current.port.postMessage({ type: 'result', version: wireVersion, id: command.id, result });
 }

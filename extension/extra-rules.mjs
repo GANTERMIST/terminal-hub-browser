@@ -63,8 +63,9 @@ export function safeHttpsOrigin(value) {
     return u.protocol==='https:'&&!u.username&&!u.password&&u.origin!=='null'?u.origin:null;
   }catch{return null}
 }
-export const MAX_STAGED_FILE=5*1024*1024;
-export const MAX_STAGED_TOTAL=20*1024*1024;
+export const MAX_STAGED_FILE=100*1024*1024;
+export const UPLOAD_CHUNK_BYTES=2*1024*1024;
+export const UPLOAD_DEADLINE_MS=38_000;
 export function canAttach({allowed,origin,documentUrl,fileOrigin,formAction}) {
   const current=safeHttpsOrigin(documentUrl);
   return allowed===true&&current!==null&&current===origin&&(fileOrigin==='*'||current===fileOrigin)&&(!formAction||safeHttpsOrigin(formAction)===current);
