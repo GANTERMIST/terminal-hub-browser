@@ -15,7 +15,7 @@ const git = async (args, cwd, encoding = 'utf8') => {
       env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' }
     })).stdout;
   } catch {
-    throw new Error('GitHub update unavailable. Check network and Git access to the private repository.');
+    throw new Error('GitHub update unavailable. Check network access to the GitHub repository.');
   }
 };
 
@@ -71,9 +71,11 @@ export async function prepareUpdate() {
       return { changed: false, currentVersion: local.version, latestVersion: candidate.version, commit };
     }
     if (manifestPolicy(candidate) !== manifestPolicy(local)) throw Error('Manifest changes require manual review');
-    const oldRules = await readFile(join(projectDirectory, 'extension', 'rules.mjs'));
-    const newRules = await readFile(join(staged, 'rules.mjs'));
-    if (!oldRules.equals(newRules)) throw Error('Native bridge protocol changed; manual update required');
+    for (const name of ['rules.mjs','extra-rules.mjs']) {
+      const oldRules = await readFile(join(projectDirectory, 'extension', name));
+      const newRules = await readFile(join(staged, name));
+      if (!oldRules.equals(newRules)) throw Error('Native bridge protocol changed; manual update required');
+    }
     const expiry = Date.now() + 300000;
     return {
       changed: true, currentVersion: local.version, latestVersion: candidate.version, commit, cleanup,
