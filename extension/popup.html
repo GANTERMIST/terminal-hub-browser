@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Расширение для браузера</title>
+  <link rel="stylesheet" href="popup.css">
+  <script src="popup.js" defer></script>
+</head>
+<body>
+  <main>
+    <header class="brand">
+      <svg viewBox="0 0 48 48" class="mark" aria-hidden="true">
+        <rect x="1" y="1" width="46" height="46" rx="12" fill="#c7f5a1"/>
+        <rect x="10" y="12" width="28" height="24" rx="4" fill="none" stroke="#10241d" stroke-width="2.5"/>
+        <path d="M10 19h28m-21 5 4 4-4 4m8 0h6" fill="none" stroke="#10241d" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <div>
+        <h1>Расширение для браузера</h1>
+      </div>
+    </header>
+
+    <section class="card status" aria-labelledby="status-title">
+      <span id="status-dot" class="dot" aria-hidden="true"></span>
+      <div>
+        <h2 id="status-title" aria-live="polite">Проверяю подключение…</h2>
+        <p id="status-detail">Соединяюсь с локальным мостом…</p>
+      </div>
+    </section>
+    <button id="toggle" class="secondary" type="button" disabled>Приостановить</button>
+    <button id="update-extension" class="secondary" type="button">Обновить</button>
+    <p id="update-status" class="notice" role="status" aria-live="polite"></p>
+  </main>
+</body>
+</html>

@@ -1,0 +1,10 @@
+node_modules/
+state/
+*.backup-*
+browser.json
+native-host.json
+native-host.cmd
+.env
+.env.*
+*.dpapi
+*.log
