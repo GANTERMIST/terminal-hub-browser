@@ -1,7 +1,9 @@
+import { extraTools } from './extra-rules.mjs';
+import { executeExtra, rememberSnapshot, recordCommand } from './features.mjs';
 import { hostName, isId, isTabId, pageUrl, validCommand, wireVersion } from './rules.mjs';
 
 const retryAlarm = 'native-reconnect';
-const pageChannel = 'my-codex-browser-page-1.3';
+const pageChannel = 'my-codex-browser-page-1.4';
 let connection = null;
 let enabled = true;
 let connected = false;
@@ -240,6 +242,7 @@ async function deleteHistory(current, command) {
 
 async function run(current, command) {
   const { op, args } = command;
+  if (Object.hasOwn(extraTools,op)) return executeExtra({checkTime,getTab,tabData,isLoading,getTarget,callPage,run},current,command);
   if (op === 'history') return readHistory(current, command);
   if (op === 'delete_history' || op === 'clear_history') return deleteHistory(current, command);
   if (op === 'tabs') {
@@ -282,12 +285,14 @@ async function run(current, command) {
   const target = await getTarget(current, command);
   const pageArgs = op === 'snapshot' ? { snapshotId: crypto.randomUUID() } : { params: args };
   const result = await callPage(current, target, op, command, pageArgs);
+  if(op==='snapshot') rememberSnapshot(current,target,result);
   return { ...result, tab_id: target.tabId };
 }
 
 async function processCommand(current, command) {
   if (!isId(command?.id)) return;
   let result;
+  const started=Date.now();
   try {
     checkTime(current, command);
     if (!Number.isFinite(command.until) || command.op === 'status' || !validCommand(command.op, command.args)) {
@@ -305,6 +310,7 @@ async function processCommand(current, command) {
   } catch (error) {
     result = { ok: false, error: error.message.slice(0, 600) };
   }
+  recordCommand(command.op,started,result.ok);
   if (connection === current) current.port.postMessage({ type: 'result', version: wireVersion, id: command.id, result });
 }
 

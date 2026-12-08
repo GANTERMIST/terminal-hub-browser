@@ -1,3 +1,4 @@
+import { extraTools } from '../extension/extra-rules.mjs';
 import { createInterface } from 'node:readline';
 import { isObject, validCommand } from './protocol.mjs';
 import { invoke } from './client.mjs';
@@ -57,6 +58,7 @@ const tools = [
   tool('fill', 'Сразу заполнить обычное текстовое поле по свежему снимку. Не нажимает кнопку отправки; сайт может обработать ввод автоматически.', {
     ...refProperties, text: { type: 'string', maxLength: 1000 },
   }, false),
+  ...Object.entries(extraTools).map(([name,spec])=>tool(name,spec.description,spec.properties,spec.readOnly,spec.required)),
 ];
 
 const protocols = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
@@ -81,7 +83,7 @@ async function handle(line) {
   }
   if (method === 'initialize') return send({ id, result: {
     protocolVersion: protocols.includes(params?.protocolVersion) ? params.protocolVersion : protocols[0],
-    capabilities: { tools: {} }, serverInfo: { name: 'my_codex_browser', version: '1.3.0' }, instructions,
+    capabilities: { tools: {} }, serverInfo: { name: 'my_codex_browser', version: '1.4.0' }, instructions,
   } });
   if (method === 'ping') return send({ id, result: {} });
   if (method === 'tools/list') return send({ id, result: { tools } });

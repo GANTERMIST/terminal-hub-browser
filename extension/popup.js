@@ -61,3 +61,5 @@ updateButton.addEventListener('click', async () => {
     updateStatus.textContent = error.message;
   } finally { updateButton.disabled = false; }
 });
+
+byId('file-settings').addEventListener('click',()=>chrome.runtime.openOptionsPage());

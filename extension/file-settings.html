@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><title>Доступ к файлам — Terminal Hub</title><link rel="stylesheet" href="popup.css"></head>
+<body style="width:auto;max-width:680px;margin:auto"><main>
+<h1>Доступ к файлам</h1>
+<p>Выбери файлы или папки на любом диске. Разрешение действует только на выбранные источники. Отправка на HTTPS-сайты отключена по умолчанию.</p>
+<label><input id="allow" type="checkbox" style="width:auto"> Разрешить прикрепление файлов на всех HTTPS-сайтах</label>
+<p>Сайт может отправить файл сразу после прикрепления. Выбирай только документы, которые разрешено передавать.</p>
+<button id="pick-folder" class="secondary">Добавить папку</button>
+<button id="pick-files" class="secondary">Добавить файлы</button>
+<div id="sources"></div><h2>Дополнительные разрешения</h2><label><input id="downloads" type="checkbox" style="width:auto"> Скачивание файлов</label><label><input id="tabGroups" type="checkbox" style="width:auto"> Группировка вкладок</label><p id="status" role="status"></p>
+<script type="module" src="file-settings.mjs"></script>
+</main></body></html>

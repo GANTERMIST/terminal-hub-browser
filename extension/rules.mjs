@@ -1,3 +1,4 @@
+import { validExtra } from './extra-rules.mjs';
 export const hostName = 'org.mycodex.browser';
 export const extensionId = 'jgefbahiecaocdmnmgopdoagaliellpe';
 export const wireVersion = 3;
@@ -21,6 +22,7 @@ export function pageUrl(value) {
 
 export function validCommand(operation, args) {
   if (!args || typeof args !== 'object' || Array.isArray(args)) return false;
+  if (validExtra(operation,args,validCommand)) return true;
   const count = Object.keys(args).length;
   if (operation === 'status' || operation === 'snapshot') return count === 0;
   if (operation === 'tabs' || operation === 'read') {
