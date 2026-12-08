@@ -160,7 +160,7 @@
 
   function readPage({ query, offset = 0 }) {
     const { text, truncated } = collectText({ viewportOnly: false, nodeLimit: 18_000, charLimit: 240_000 });
-    const info = { title: compact(document.title), url: publicUrl(location.href), truncated };
+    const frames = Array.from(document.querySelectorAll('iframe[src],frame[src]')).filter(showing).slice(0,20).map(el=>{try{return {title:compact(el.title),url:publicUrl(el.src)}}catch{return null}}).filter(x=>x?.url); const info = { title: compact(document.title), url: publicUrl(location.href), truncated, frames };
     if (query) return { ...info, ...findText(text, query, offset) };
     let end = Math.min(text.length, offset + 8000);
     if (end < text.length) {
@@ -343,7 +343,7 @@
   }
 
   chrome.runtime.onMessage.addListener((message, sender, respond) => {
-    if (sender.id !== chrome.runtime.id || sender.url !== chrome.runtime.getURL('worker.js') || message?.channel !== pageChannel) return false;
+    if (sender.id !== chrome.runtime.id || sender.url !== chrome.runtime.getURL('worker.js') || !['my-codex-browser-page-1.3', pageChannel].includes(message?.channel)) return false;
     try {
       respond({ ok: true, data: run(message) });
     } catch (error) {
