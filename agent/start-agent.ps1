@@ -1,0 +1,34 @@
+param(
+    [Parameter(Mandatory)][ValidateSet('ar', 'al13')][string]$Device,
+    [string]$ProxyUrl
+)
+$ErrorActionPreference = 'Stop'
+$state = Join-Path $env:LOCALAPPDATA 'TerminalHub'
+$env:HUB_DEVICE = $Device
+$env:HUB_URL = (Get-Content -Raw -LiteralPath (Join-Path $state 'url.txt')).Trim()
+if ($ProxyUrl) {
+    $env:NODE_USE_ENV_PROXY = '1'
+    $env:HTTPS_PROXY = $ProxyUrl
+    $env:HTTP_PROXY = $ProxyUrl
+}
+$node = (Get-Command node.exe -ErrorAction Stop).Source
+$log = Join-Path $state 'agent.log'
+Add-Type -AssemblyName System.Security
+$key = [Security.Cryptography.ProtectedData]::Unprotect(
+    [IO.File]::ReadAllBytes((Join-Path $state "$Device.dpapi")),
+    $null,
+    [Security.Cryptography.DataProtectionScope]::CurrentUser
+)
+try {
+    $env:HUB_TOKEN = ([BitConverter]::ToString($key)).Replace('-', '').ToLowerInvariant()
+    [Array]::Clear($key, 0, $key.Length)
+    if ((Test-Path -LiteralPath $log) -and (Get-Item -LiteralPath $log).Length -gt 524288) {
+        Move-Item -LiteralPath $log -Destination "$log.old" -Force
+    }
+    & $node (Join-Path $PSScriptRoot 'hub-agent.mjs') 2>&1 | ForEach-Object {
+        Add-Content -LiteralPath $log -Value $_.ToString() -Encoding UTF8
+    }
+    exit $LASTEXITCODE
+} finally {
+    Remove-Item Env:HUB_TOKEN -ErrorAction SilentlyContinue
+}

@@ -1,0 +1,190 @@
+import { DurableObject } from "cloudflare:workers";
+
+import { devices } from "../devices.mjs";
+import { ADMIN_PROTOCOL, adminTools } from "../admin-tools.mjs";
+
+const QUEUE_TTL = 15_000;
+const EXECUTION_TTL = 2 * 60 * 60_000;
+const RESULT_TTL = 24 * 60 * 60_000;
+const FILE_CHUNK_TTL = 10 * 60_000;
+
+export class TerminalHub extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.sql = ctx.storage.sql;
+    this.seen = new Map();
+    this.waiters = new Map();
+    this.lastCleanup = 0;
+    this.sql.exec(
+      "CREATE TABLE IF NOT EXISTS devices (id TEXT PRIMARY KEY,last_seen INTEGER NOT NULL,busy INTEGER NOT NULL)"
+    );
+    this.sql.exec(
+      "CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY,device TEXT NOT NULL,tool TEXT NOT NULL,args TEXT NOT NULL,state TEXT NOT NULL,created INTEGER NOT NULL,result TEXT)"
+    );
+    this.sql.exec("CREATE INDEX IF NOT EXISTS jobs_device_state_created ON jobs(device,state,created)");
+    this.sql.exec("CREATE INDEX IF NOT EXISTS jobs_state_created ON jobs(state,created)");
+    this.sql.exec("CREATE INDEX IF NOT EXISTS jobs_created ON jobs(created)");
+    this.sql.exec("CREATE INDEX IF NOT EXISTS jobs_done_chunks_created ON jobs(created) WHERE tool='file_read_chunk' AND state='done'");
+  }
+  async list() {
+    const rows = Array.from(this.sql.exec("SELECT * FROM devices"));
+    return devices.map((id) => {
+      const r = this.seen.get(id) ?? rows.find((x) => x.id === id);
+      return {
+        device: id,
+        online: !!r && Date.now() - r.last_seen < 30000,
+        busy: !!r?.busy,
+        last_seen: r ? new Date(r.last_seen).toISOString() : null,
+      };
+    });
+  }
+  async poll(id, busy, admin) {
+    const now = Date.now();
+    return this.ctx.storage.transactionSync(() => {
+      if (now - this.lastCleanup >= 60000) {
+        this.expire(now);
+        this.sql.exec("DELETE FROM jobs WHERE created < ?", now - RESULT_TTL);
+        this.sql.exec("DELETE FROM jobs WHERE tool='file_read_chunk' AND state='done' AND created < ?", now - FILE_CHUNK_TTL);
+        this.lastCleanup = now;
+      }
+      const prev = this.seen.get(id);
+      const state = busy ? 1 : 0;
+      const write = !prev || prev.busy !== state || now - prev.persisted >= 20000;
+      this.seen.set(id, { id, last_seen: now, busy: state, admin, persisted: write ? now : prev.persisted });
+      if (write)
+        this.sql.exec(
+          "INSERT INTO devices VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET last_seen=excluded.last_seen,busy=excluded.busy",
+          id,
+          now,
+          state
+        );
+      if (busy) return null;
+      const j = Array.from(
+        this.sql.exec(
+          "SELECT id,tool,args FROM jobs WHERE device=? AND state='queued' AND created>? ORDER BY created LIMIT 1",
+          id,
+          now - QUEUE_TTL
+        )
+      )[0];
+      if (!j) return null;
+      if (Object.hasOwn(adminTools, j.tool)) {
+        if (admin !== ADMIN_PROTOCOL) return null;
+        this.sql.exec("UPDATE jobs SET state='claimed',args='{}' WHERE id=?", j.id);
+      } else {
+        this.sql.exec("UPDATE jobs SET state='claimed' WHERE id=?", j.id);
+      }
+      return { id: j.id, tool: j.tool, args: JSON.parse(j.args) };
+    });
+  }
+  async finish(id, jobId, result) {
+    if (
+      typeof jobId !== "string" ||
+      !Array.isArray(result?.content) ||
+      JSON.stringify(result).length > 1500000
+    )
+      return false;
+    const ok = this.ctx.storage.transactionSync(() => {
+      const j = Array.from(
+        this.sql.exec(
+          "SELECT id,state FROM jobs WHERE id=? AND device=? AND state IN ('claimed','done') AND created>?",
+          jobId,
+          id,
+          Date.now() - EXECUTION_TTL
+        )
+      )[0];
+      if (!j) return false;
+      if (j.state === "claimed")
+        this.sql.exec("UPDATE jobs SET state='done',result=? WHERE id=?", JSON.stringify(result), jobId);
+      return true;
+    });
+    if (ok) this.waiters.get(jobId)?.();
+    return ok;
+  }
+  async queue(target, name, args) {
+    const list = await this.list();
+    if (!target) {
+      const online = list.filter((x) => x.online);
+      if (online.length !== 1) throw Error("Select ar or al13 explicitly");
+      target = online[0].device;
+    }
+    if (!list.some((x) => x.device === target && x.online)) throw Error("Device offline: " + target);
+    return this.ctx.storage.transactionSync(() => {
+      if (Object.hasOwn(adminTools, name) && this.seen.get(target)?.admin !== ADMIN_PROTOCOL)
+        throw Error("Wait for the updated agent to check in: " + target);
+      this.expire(Date.now());
+      const outstanding = Array.from(
+        this.sql.exec(
+          "SELECT id FROM jobs WHERE device=? AND state IN ('queued','claimed') AND created>? LIMIT 1",
+          target,
+          Date.now() - EXECUTION_TTL
+        )
+      );
+      if (outstanding.length) throw Error("Device already has a pending command");
+      const id = crypto.randomUUID();
+      this.sql.exec(
+        "INSERT INTO jobs VALUES (?,?,?,?,?,?,NULL)",
+        id,
+        target,
+        name,
+        JSON.stringify(args),
+        "queued",
+        Date.now()
+      );
+      return id;
+    });
+  }
+  result(id) {
+    return this.ctx.storage.transactionSync(() => {
+      const r = Array.from(this.sql.exec("SELECT state,result FROM jobs WHERE id=?", id))[0];
+      if (r?.state !== "done") return null;
+      return JSON.parse(r.result);
+    });
+  }
+  async waitResult(id) {
+    const existing = this.result(id);
+    if (existing) return existing;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.waiters.delete(id);
+        resolve(null);
+      }, 55000);
+      this.waiters.set(id, () => {
+        clearTimeout(timer);
+        this.waiters.delete(id);
+        try {
+          resolve(this.result(id));
+        } catch (e) {
+          reject(e);
+        }
+      });
+    });
+  }
+  expire(now) {
+    this.sql.exec(
+      "UPDATE jobs SET state='expired',args=CASE WHEN tool='file_write_chunk' THEN '{}' ELSE args END WHERE state='queued' AND created<=?",
+      now - QUEUE_TTL
+    );
+    this.sql.exec("UPDATE jobs SET state='uncertain' WHERE state='claimed' AND created<=?", now - EXECUTION_TTL);
+  }
+  status(id) {
+    return this.ctx.storage.transactionSync(() => {
+      this.expire(Date.now());
+      const now = Date.now();
+      const row = Array.from(this.sql.exec(
+        "SELECT id,device,tool,state,created,result FROM jobs WHERE id=? AND created>? AND (tool<>'file_read_chunk' OR state<>'done' OR created>=?)",
+        id, now - RESULT_TTL, now - FILE_CHUNK_TTL
+      ))[0];
+      if (!row) return null;
+      const result = row.state === "done" ? JSON.parse(row.result) : null;
+      return { id: row.id, device: row.device, tool: row.tool,
+        state: row.state === "done" ? (result?.isError ? "failed" : "succeeded") : row.state,
+        created: new Date(row.created).toISOString(), result };
+    });
+  }
+  async cancel(id) {
+    return this.ctx.storage.transactionSync(() => {
+      this.sql.exec("UPDATE jobs SET state='cancelled',args='{}' WHERE id=? AND state='queued'", id);
+      return Array.from(this.sql.exec("SELECT state FROM jobs WHERE id=?", id))[0]?.state === "cancelled";
+    });
+  }
+}

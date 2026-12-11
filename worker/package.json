@@ -1,0 +1,8 @@
+{
+  "devDependencies": {
+    "wrangler": "4.170.0"
+  },
+  "dependencies": {
+    "@cloudflare/workers-oauth-provider": "1.4.0"
+  }
+}

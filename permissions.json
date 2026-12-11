@@ -1,0 +1,165 @@
+{
+  "diagnostics": [
+    "git_version",
+    "powershell_version",
+    "disk_free",
+    "system_status",
+    "cpu_info",
+    "memory_info",
+    "uptime",
+    "disk_usage",
+    "battery_status",
+    "running_apps",
+    "network_status",
+    "browser_status",
+    "display_info"
+  ],
+  "actions": [
+    "take_screenshot",
+    "mouse_click",
+    "mouse_scroll",
+    "keyboard_text",
+    "keyboard_keys",
+    "list_local_mcp",
+    "call_local_mcp",
+    "open_url",
+    "youtube_search",
+    "powershell_run",
+    "process_start",
+    "process_stop",
+    "directory_list",
+    "file_open",
+    "file_read_chunk",
+    "file_write_chunk",
+    "file_commit",
+    "file_close"
+  ],
+  "devices": [
+    "ar",
+    "al13"
+  ],
+  "hubTools": [
+    "list_devices",
+    "job_submit",
+    "job_status",
+    "job_cancel"
+  ],
+  "ownerCheck": [
+    "list_devices",
+    "git_version",
+    "powershell_version",
+    "disk_free",
+    "codex_tools"
+  ],
+  "oauthRedirectHosts": [
+    "chatgpt.com",
+    "www.chatgpt.com",
+    "chat.openai.com"
+  ],
+  "localTools": {
+    "codex": [
+      "list_files",
+      "file_info",
+      "search_files",
+      "read_file",
+      "view_image",
+      "create_directory",
+      "write_file",
+      "apply_patch"
+    ],
+    "browseros": [
+      "tabs",
+      "navigate",
+      "act",
+      "snapshot",
+      "read"
+    ],
+    "terminal": [
+      "run_command"
+    ],
+    "soundcraft": [
+      "list_commands"
+    ],
+    "artcraft": [
+      "list_apps"
+    ],
+    "stardew-codex": [
+      "status",
+      "read_chat",
+      "look",
+      "inspect",
+      "snapshot",
+      "move",
+      "walk_to",
+      "face",
+      "select_slot",
+      "interact",
+      "use_tool",
+      "menu_status",
+      "dialogue_next",
+      "choose",
+      "close_menu",
+      "fishing_status",
+      "fish_assist",
+      "send_chat",
+      "stop",
+      "bundle_open",
+      "bundle_donate"
+    ],
+    "browser": [
+      "browser_status",
+      "browser_tabs",
+      "browser_open_tab",
+      "browser_switch_tab",
+      "browser_snapshot",
+      "browser_read",
+      "browser_scroll",
+      "browser_click",
+      "browser_fill",
+      "browser_wait",
+      "browser_find",
+      "browser_select",
+      "browser_check",
+      "browser_press",
+      "browser_extract",
+      "browser_back",
+      "browser_refresh",
+      "browser_snapshot_diff",
+      "browser_diagnostics",
+      "browser_tabs_group",
+      "browser_download",
+      "browser_downloads",
+      "browser_upload_files",
+      "browser_upload_list_folder",
+      "browser_upload",
+      "browser_batch"
+    ]
+  },
+  "desktopAutoApproveMs": 100,
+  "rememberWorkspace": true,
+  "textFileExtensions": [
+    "txt",
+    "md",
+    "csv",
+    "json",
+    "yaml",
+    "yml",
+    "toml",
+    "log",
+    "xml",
+    "js",
+    "mjs",
+    "ts",
+    "py",
+    "rs",
+    "go",
+    "c",
+    "cpp",
+    "h",
+    "css",
+    "html"
+  ],
+  "maxTextBytes": 65536,
+  "maxImageBytes": 768000,
+  "blockedCommands": []
+}

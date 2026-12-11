@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Разрешения · Terminal Hub</title>
+<style>
+:root{color-scheme:light;--ink:#142b25;--muted:#526860;--green:#086942;--edge:#d4dfd8}*{box-sizing:border-box}body{margin:0;font:15px/1.48 Inter,"Segoe UI",sans-serif;color:var(--ink);background:#f1f5ef}button,input,textarea,select{font:inherit}button{cursor:pointer}button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:3px solid #d28b13;outline-offset:3px}button:disabled{cursor:default;opacity:.5}aside{position:fixed;inset:0 auto 0 0;width:244px;padding:32px 16px;background:#132e27;color:white;overflow:auto}.brand{font-size:23px;font-weight:700;letter-spacing:-1px;margin:0 12px 40px}.mark{color:#9ce2b6;font:700 22px Consolas,monospace;margin-right:6px}nav{display:grid;gap:5px}nav button{border:0;border-radius:9px;padding:12px 14px;text-align:left;color:#d6e6db;background:transparent}nav button:hover,nav button.active{background:#294a3d;color:white}nav button.active{box-shadow:inset 3px 0 #9ce2b6}main{margin-left:244px;max-width:1200px;padding:34px clamp(20px,4vw,64px) 110px}.top,.line,.foot,.formrow,.sectionHead{display:flex;align-items:center;justify-content:space-between;gap:12px}.top{padding-bottom:20px;border-bottom:1px solid var(--edge);color:var(--muted)}code{font:13px Consolas,monospace;overflow-wrap:anywhere}h1{font-size:clamp(32px,4.2vw,56px);line-height:1.05;letter-spacing:-.04em;margin:34px 0 12px}h2{font-size:21px;letter-spacing:-.025em;margin:0}p{margin:5px 0 14px}.sub,small{color:var(--muted)}.panel{background:#fff;border:1px solid var(--edge);border-radius:17px;padding:22px;margin:17px 0}.sectionHead{margin-bottom:15px;align-items:baseline}.sectionHead small{white-space:nowrap}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,275px),1fr));gap:8px}.choice{display:flex;align-items:center;gap:12px;padding:11px 12px;border:1px solid var(--edge);border-radius:8px;cursor:pointer;background:#fafcf9;min-width:0}.choice span{min-width:0}.choice code{display:block;color:var(--muted);font-size:12px}.choice:hover{border-color:#7ca992}.choice input,.switch{appearance:none;width:33px;height:20px;border-radius:20px;background:#a3b1a8;flex:none;position:relative;cursor:pointer;margin:0}.choice input:checked,.switch:checked{background:var(--green)}.choice input:after,.switch:after{content:"";position:absolute;top:3px;left:3px;background:white;width:14px;height:14px;border-radius:100%}.choice input:checked:after,.switch:checked:after{left:16px}.btn{padding:9px 15px;border:1px solid #bfcfc5;border-radius:8px;background:white;color:var(--ink);font-weight:600}.primary{background:var(--green);color:white;border-color:var(--green)}.add{margin-top:12px;display:flex;gap:8px}.add input{min-width:0;flex:1}.field,textarea{color:var(--ink);background:white;border:1px solid #aebfb5;border-radius:7px;padding:9px 10px}.num{width:125px}.formrow{padding:12px 0;border-bottom:1px solid var(--edge);flex-wrap:wrap}.formrow:last-child{border:0}.foot{position:fixed;bottom:0;left:244px;right:0;background:#f9fcf8;box-shadow:0 -1px var(--edge);padding:14px clamp(20px,4vw,64px);z-index:2}.foot div:last-child{display:flex;gap:8px}.msg{font-size:14px}textarea{width:100%;min-height:52vh;resize:vertical;font:14px/1.5 Consolas,monospace}.openbox{margin:35px 0}.err{color:#a02a1c}.help{margin-top:22px;padding:13px 16px;border-left:3px solid #79a38b;color:var(--muted)}[hidden]{display:none!important}@media(max-width:760px){aside{position:static;width:auto;padding:14px}.brand{margin:0 0 10px}nav{display:flex;overflow:auto}nav button{white-space:nowrap;padding:8px}main{margin:0;padding:17px 14px 130px}.foot{left:0;padding:10px 14px;flex-wrap:wrap}.panel{padding:16px}.top{padding-bottom:10px}}
+</style></head><body>
+<aside><div class="brand"><span class="mark">›_</span> Terminal Hub</div><nav id="nav" aria-label="Разделы настроек"></nav></aside>
+<main><div class="top"><code>Terminal Hub / permissions.json</code><button class="btn" id="open">Открыть файл</button></div>
+<h1 id="title">Разрешения</h1><p class="sub" id="desc"></p><div id="content"></div></main>
+<footer class="foot"><span id="message" role="status" class="msg">Откройте файл проекта.</span><div><button id="undo" class="btn" disabled>Отменить правки</button><button id="save" class="btn primary" disabled>Сохранить</button></div></footer>
+<script>
+"use strict";
+const catalog={"diagnostics":["git_version","powershell_version","disk_free","system_status","cpu_info","memory_info","uptime","disk_usage","battery_status","running_apps","network_status","browser_status","display_info"],"actions":["take_screenshot","mouse_click","mouse_scroll","keyboard_text","keyboard_keys","list_local_mcp","call_local_mcp","open_url","youtube_search"],"devices":["ar","al13"],"hubTools":["list_devices"],"ownerCheck":["list_devices","git_version","powershell_version","disk_free","codex_tools"],"oauthRedirectHosts":["chatgpt.com","www.chatgpt.com","chat.openai.com"],"localTools":{"codex":["list_files","file_info","search_files","read_file","view_image","create_directory","write_file","apply_patch"],"browseros":["tabs","navigate","act","snapshot","read"],"terminal":["run_command"],"soundcraft":["list_commands"],"artcraft":["list_apps"],"stardew-codex":["status","read_chat","look","inspect","snapshot","move","walk_to","face","select_slot","interact","use_tool","menu_status","dialogue_next","choose","close_menu","fishing_status","fish_assist","send_chat","stop","bundle_open","bundle_donate"]},"blockedCommands":[],"desktopAutoApproveMs":100,"rememberWorkspace":true,"textFileExtensions":["txt","md","csv","json","yaml","yml","toml","log","xml","js","mjs","ts","py","rs","go","c","cpp","h","css","html"],"maxTextBytes":65536,"maxImageBytes":768000};
+catalog.actions.push("powershell_run", "process_start", "process_stop", "directory_list",
+ "file_open", "file_read_chunk", "file_write_chunk", "file_commit", "file_close");
+catalog.hubTools.push("job_submit", "job_status", "job_cancel");
+const sections=[
+ ["devices","Устройства и хаб","Подключение ноутбуков и команды самого хаба."],
+ ["actions","Действия агента","Управление рабочим столом, PowerShell, процессы и файловые операции."],
+ ["diagnostics","Диагностика","Выберите сведения, которые плагин может получать с устройства."],
+ ["localTools","Локальные MCP","Доступ к установленным инструментам и командам терминала."],
+ ["files","Файлы и папки","Расширения файлов, ограничения чтения и разрешение для рабочей папки."],
+ ["owner","Авторизация","Проверка владельца и разрешённые адреса возврата OAuth."],
+ ["json","Полный JSON","Все поля файла, включая новые источники MCP и дополнительные параметры."]
+];
+const labels={ar:"Компьютер AR",al13:"Ноутбук AL13",git_version:"Версия Git",powershell_version:"Версия PowerShell",disk_free:"Свободное место",system_status:"Состояние системы",cpu_info:"Процессор",memory_info:"Оперативная память",uptime:"Время работы",disk_usage:"Накопители",battery_status:"Батарея",running_apps:"Открытые приложения",network_status:"Сеть",browser_status:"Браузеры",display_info:"Экран",take_screenshot:"Снимок экрана",mouse_click:"Щелчок мыши",mouse_scroll:"Прокрутка",keyboard_text:"Ввод текста",keyboard_keys:"Сочетания клавиш",list_local_mcp:"Список локальных инструментов",call_local_mcp:"Вызов локального инструмента",open_url:"Открытие ссылки",youtube_search:"Поиск на YouTube",list_devices:"Список устройств",codex_tools:"Список команд Codex",list_files:"Список файлов",file_info:"Сведения о файле",search_files:"Поиск файлов",read_file:"Чтение файла",view_image:"Просмотр изображения",create_directory:"Создание папки",write_file:"Запись файла",apply_patch:"Применение патча",run_command:"Запуск команды"};
+Object.assign(labels, {
+ powershell_run:"Выполнение PowerShell",process_start:"Запуск процесса",process_stop:"Остановка процесса",
+ directory_list:"Просмотр папок на дисках",file_open:"Открытие передачи файла",file_read_chunk:"Чтение блока файла",
+ file_write_chunk:"Запись блока файла",file_commit:"Завершение записи файла",file_close:"Закрытие передачи файла"
+});
+const $=s=>document.querySelector(s);
+function el(tag,text="",cls=""){const e=document.createElement(tag);e.textContent=text;e.className=cls;return e}
+function btn(text,click){const e=el("button",text,"btn");e.onclick=click;return e}
+let section="devices", model, saved, original, handle, revision, busy=false, raw=null, bad=new Set(), extra=new Map();
+const local=location.hostname==="127.0.0.1" && location.protocol==="http:";
+let token="";
+if(local){token=location.hash.slice(1)||sessionStorage.getItem("hub-session")||"";sessionStorage.setItem("hub-session",token);history.replaceState(null,"",location.pathname);}
+function say(text,error=false){$("#message").textContent=text;$("#message").classList.toggle("err",error);}
+function changed(){return !!model&&(raw!==null||bad.size>0||JSON.stringify(model)!==JSON.stringify(saved))}
+function buttons(){const dirty=changed();$("#save").disabled=busy||!dirty||bad.size>0;$("#undo").disabled=busy||!dirty;}
+function update(){buttons();say(bad.size?"Проверьте выделенные значения.":changed()?"Есть несохранённые изменения.":"Все изменения сохранены.",bad.size>0);}
+function validate(v){
+ const fail=k=>{throw Error("Проверьте поле "+k+".")};
+ if(!v || typeof v!=="object"||Array.isArray(v))fail("JSON");
+ const list=(a,k)=>{if(!Array.isArray(a)||a.some(x=>typeof x!=="string"||!x.trim())||new Set(a).size!==a.length)fail(k)};
+ for(const k of Object.keys(catalog).filter(k=>Array.isArray(catalog[k])))list(v[k],k);
+ if(!v.localTools||typeof v.localTools!=="object"||Array.isArray(v.localTools))fail("localTools");
+ for(const [k,a] of Object.entries(v.localTools)){if(!k.trim())fail("localTools");list(a,k)}
+ if(typeof v.rememberWorkspace!=="boolean")fail("rememberWorkspace");
+ for(const k of ["maxTextBytes","maxImageBytes","desktopAutoApproveMs"]){if(k==="desktopAutoApproveMs"&&v[k]===null)continue;if(!Number.isSafeInteger(v[k])||v[k]<0)fail(k)}
+ return v;
+}
+function rememberOptions(){for(const [k,v] of Object.entries(model)){if(Array.isArray(v))track(k,v)}for(const [k,v] of Object.entries(model.localTools))track("localTools."+k,v)}
+function track(k,vs){if(!extra.has(k))extra.set(k,new Set());for(const v of vs)extra.get(k).add(v)}
+async function request(method,body){const res=await fetch("/policy",{method,headers:{Authorization:"Bearer "+token,...(body?{"Content-Type":"application/json"}:{})},body:body?JSON.stringify(body):undefined});if(!res.ok)throw Error(await res.text());return res.json()}
+function load(value){model=validate(value);saved=structuredClone(model);raw=null;bad.clear();extra.clear();rememberOptions();render();buttons();say("Открыт permissions.json.")}
+async function openPolicy(){
+ if(changed()&&!confirm("Отменить несохранённые правки и перечитать файл?"))return;
+ try{if(local){const data=await request("GET");load(data.policy);revision=data.rev;}
+ else{if(!window.showOpenFilePicker)throw Error("Откройте HTML в Edge или Chrome, либо используйте ярлык редактора.");
+ const [next]=await showOpenFilePicker({id:"terminal-hub-policy",startIn:"desktop",types:[{description:"Настройки Terminal Hub",accept:{"application/json":[".json"]}}]});
+ if(next.name!=="permissions.json")throw Error("Выберите файл permissions.json из папки Terminal Hub.");
+ const bytes=await (await next.getFile()).text();load(JSON.parse(bytes.replace(/^\uFEFF/,"")));handle=next;original=bytes;}
+ }catch(e){if(e.name!=="AbortError")say(e.message,true)}
+}
+function parseRaw(){if(raw!==null){model=validate(JSON.parse(raw));raw=null;rememberOptions()}}
+async function save(){
+ try{parseRaw();validate(model);busy=true;buttons();$("#content").inert=true;$("#nav").inert=true;$("#open").disabled=true;
+ if(local){const data=await request("PUT",{rev:revision,policy:model});revision=data.rev;}
+ else{if((await handle.requestPermission({mode:"readwrite"}))!=="granted")throw Error("Браузеру нужен доступ к записи файла.");
+ const writer=await handle.createWritable({mode:"exclusive"});try{if(await (await handle.getFile()).text()!==original)throw Error("Файл изменился. Откройте его заново.");const text=JSON.stringify(model,null,2)+"\n";await writer.write(text);await writer.close();original=text;}catch(e){await writer.abort().catch(()=>{});throw e;}}
+ saved=structuredClone(model);render();say("Сохранено в permissions.json · "+new Date().toLocaleTimeString("ru-RU"));
+ }catch(e){say(e.message,true)}finally{busy=false;$("#content").inert=false;$("#nav").inert=false;$("#open").disabled=false;buttons()}
+}
+function panel(title){const box=el("section","","panel"),head=el("div","","sectionHead");head.append(el("h2",title));box.append(head);$("#content").append(box);return box}
+function list(key,title,custom=false,src=null){
+ const data=src===null?model:model.localTools, name=src===null?key:src, options=src===null?catalog[key]:catalog.localTools[src];
+ const id=src===null?key:"localTools."+src, box=panel(title), grid=el("div","","grid"), count=el("small");
+ const values=[...new Set([...(Array.isArray(options)?options:[]),...(extra.get(id)||[]),...data[name]])];
+ const refresh=()=>count.textContent=data[name].length+" из "+values.length;
+ box.firstChild.append(count);refresh();box.append(grid);
+ for(const v of values){const l=el("label","","choice"),c=el("input"),s=el("span");c.type="checkbox";c.checked=data[name].includes(v);s.textContent=Object.hasOwn(labels,v)?labels[v]:v;if(Object.hasOwn(labels,v))s.append(el("code",v));
+ c.onchange=()=>{if(c.checked)data[name].push(v);else data[name]=data[name].filter(x=>x!==v);refresh();update()};l.append(c,s);grid.append(l);}
+ if(custom){const form=el("form","","add"),input=el("input","","field");input.placeholder="Новое значение";input.setAttribute("aria-label",title+" — новое значение");const add=el("button","Добавить","btn");form.append(input,add);form.onsubmit=e=>{e.preventDefault();const v=input.value.trim();if(!v)return;if(!data[name].includes(v))data[name].push(v);track(id,[v]);render();update()};box.append(form)}
+}
+function toggle(box,title,key){const lab=el("label","","formrow");lab.append(el("span",title));const c=el("input","","switch");c.type="checkbox";c.checked=model[key];c.onchange=()=>{model[key]=c.checked;update()};lab.append(c);box.append(lab)}
+function number(box,title,key){const l=el("label","","formrow");l.append(el("span",title));const i=el("input","","num field");i.type="number";i.min="0";i.step="1";i.value=model[key];i.oninput=()=>{const v=i.valueAsNumber;const ok=i.validity.valid&&Number.isSafeInteger(v)&&v>=0;if(ok){model[key]=v;bad.delete(key)}else bad.add(key);i.setAttribute("aria-invalid",String(!ok));update()};l.append(i);box.append(l)}
+function go(id){try{if(bad.size)throw Error("Сначала исправьте число или отмените правки.");parseRaw();section=id;render();window.scrollTo(0,0);buttons()}catch(e){say(e.message,true)}}
+function render(){
+ const content=$("#content"),nav=$("#nav");content.replaceChildren();nav.replaceChildren();
+ for(const [id,title]of sections){const b=btn(title,()=>go(id));b.className=id===section?"active":"";b.disabled=!model;if(id===section)b.setAttribute("aria-current","page");nav.append(b)}
+ if(!model){$("#title").textContent="Редактор разрешений";$("#desc").textContent="Выберите permissions.json из папки Terminal Hub на рабочем столе.";content.append(btn("Выбрать permissions.json",openPolicy));return;}
+ const [,title,desc]=sections.find(s=>s[0]===section);$("#title").textContent=title;$("#desc").textContent=desc;
+ if(section==="devices"){list("devices","Зарегистрированные устройства");list("hubTools","Команды хаба");}
+ if(section==="diagnostics")list("diagnostics","Системные сведения");
+ if(section==="actions"){list("actions","Действия агента");const b=panel("Локальное подтверждение");const l=el("label","","formrow");l.append(el("span","Способ подтверждения"));const select=el("select","","field");for(const text of ["Вручную","Автоматически после задержки"])select.add(new Option(text));select.selectedIndex=model.desktopAutoApproveMs===null?0:1;select.onchange=()=>{model.desktopAutoApproveMs=select.selectedIndex===0?null:catalog.desktopAutoApproveMs;bad.delete("desktopAutoApproveMs");render();update()};l.append(select);b.append(l);if(model.desktopAutoApproveMs!==null)number(b,"Задержка, мс","desktopAutoApproveMs");}
+ if(section==="localTools"){for(const src of Object.keys(model.localTools))list("localTools",src,true,src);list("blockedCommands","Запрещённые команды PowerShell (точное совпадение)",true);const b=panel("Новый источник MCP"),form=el("form","","add"),input=el("input","","field");input.placeholder="Имя настроенного источника";input.setAttribute("aria-label",input.placeholder);form.append(input,el("button","Добавить источник","btn"));form.onsubmit=e=>{e.preventDefault();const k=input.value.trim();if(!k||Object.hasOwn(model.localTools,k))return;Object.defineProperty(model.localTools,k,{value:[],enumerable:true,writable:true,configurable:true});render();update()};b.append(form)}
+ if(section==="files"){const box=panel("Рабочая папка");toggle(box,"Запоминать разрешение для папки","rememberWorkspace");number(box,"Предел чтения текста, байты","maxTextBytes");number(box,"Предел чтения изображений, байты","maxImageBytes");list("textFileExtensions","Расширения для записи и патчей",true)}
+ if(section==="owner"){list("ownerCheck","Команды проверки владельца",true);list("oauthRedirectHosts","Домены возврата OAuth",true)}
+ if(section==="json"){const t=el("textarea");t.setAttribute("aria-label","Полный JSON");t.spellcheck=false;t.value=raw??JSON.stringify(model,null,2);t.oninput=()=>{raw=t.value;update()};content.append(t)}
+ const d=el("details","","help");d.append(el("summary","Когда изменения вступят в силу"));d.append(el("p","Сохранение записывает правила в permissions.json. После сохранения запустите «Применить настройки Terminal Hub.cmd». Он опубликует Worker и перезапустит агент и консоль на этом компьютере. На втором ноутбуке локальные настройки применяются отдельно."));content.append(d);
+}
+$("#open").onclick=openPolicy;$("#save").onclick=save;$("#undo").onclick=()=>{model=structuredClone(saved);bad.clear();raw=null;render();update()};
+window.addEventListener("beforeunload",e=>{if(changed()){e.preventDefault();e.returnValue=""}});
+window.addEventListener("keydown",e=>{if((e.ctrlKey||e.metaKey)&&e.code==="KeyS"){e.preventDefault();if(!$("#save").disabled)save()}});
+render();if(local){$("#open").textContent="Перечитать файл";openPolicy()}
+</script></body></html>

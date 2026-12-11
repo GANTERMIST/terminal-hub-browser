@@ -1,0 +1,31 @@
+{
+  "name": "terminal-hub",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-12-03",
+  "account_id": "f6396041ff92b67cca9f65e21b2f23fa",
+  "workers_dev": true,
+  "kv_namespaces": [
+    {
+      "binding": "OAUTH_KV",
+      "id": "8875fd0441d24b15864e6c97a12541f0"
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "HUB",
+        "class_name": "TerminalHub"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "TerminalHub"
+      ]
+    }
+  ],
+  // Configure AR_HASH, AL13_HASH and OWNER_HASH with Wrangler Secrets.
+  // Never commit bearer-token hashes to this file.
+}

@@ -1,0 +1,147 @@
+import { codexTools } from "./codex-tools.mjs";
+import { adminTools, BASE64_LIMIT, validateValue } from "../admin-tools.mjs";
+
+const descriptions = {
+  system_status: "Combined system overview: CPU, memory, disk, OS and uptime.",
+  cpu_info: "CPU model and logical cores",
+  memory_info: "RAM usage and free memory",
+  uptime: "Time since Windows startup",
+  disk_usage: "Capacity and free space of all fixed disks",
+  battery_status: "Battery charge and estimated remaining time",
+  running_apps: "List visible running applications, without window titles",
+  network_status: "Network interface status, without addresses",
+  browser_status: "List running browser processes",
+  display_info: "Display adapter and current display resolution",
+  open_url: "Open an HTTPS website in the default browser with local approval.",
+  youtube_search: "Open YouTube search results directly in the default browser with local approval.",
+  git_version: "Installed Git version",
+  powershell_version: "Windows PowerShell version",
+  disk_free: "Free bytes on system drive",
+  take_screenshot: "Screen capture; requires approval on the selected laptop",
+  mouse_click: "Click; requires local approval",
+  mouse_scroll: "Scroll; requires local approval",
+  keyboard_text: "Type text; requires local approval",
+  keyboard_keys: "Press keys; requires local approval",
+  list_local_mcp: "List locally allowed MCP tools",
+  call_local_mcp: "Call an allowed local MCP tool; requires local approval",
+};
+const dev = {
+  type: "string",
+  enum: ["ar", "al13", "ol13", "local"],
+  description: "Select a laptop. Omit only when exactly one is online.",
+};
+const int = (min, max) => ({ type: "integer", minimum: min, maximum: max });
+const point = { x: int(0, 20000), y: int(0, 20000) };
+const extras = {
+  open_url: { url: { type: "string", minLength: 1, maxLength: 2048 } },
+  youtube_search: { query: { type: "string", minLength: 1, maxLength: 300 } },
+  mouse_click: {
+    ...point,
+    count: { ...int(1, 2), default: 1 },
+    button: { type: "string", enum: ["left", "right", "middle"], default: "left" },
+  },
+  mouse_scroll: { ...point, steps: int(-20, 20) },
+  keyboard_text: { text: { type: "string", minLength: 1, maxLength: 1500 } },
+  keyboard_keys: {
+    keys: {
+      type: "array",
+      items: { type: "string", pattern: "^[A-Za-z0-9]{1,14}$" },
+      minItems: 1,
+      maxItems: 4,
+    },
+  },
+  call_local_mcp: {
+    source: { type: "string", maxLength: 100 },
+    tool: { type: "string", maxLength: 100 },
+    args: { type: "object" },
+    timeout_ms: int(1000, 3_600_000),
+  },
+};
+const required = {
+  open_url: ["url"],
+  youtube_search: ["query"],
+  mouse_click: ["x", "y"],
+  mouse_scroll: ["x", "y", "steps"],
+  keyboard_text: ["text"],
+  keyboard_keys: ["keys"],
+  call_local_mcp: ["source", "tool", "args"],
+};
+const readOnly = new Set([
+  "system_status",
+  "cpu_info",
+  "memory_info",
+  "uptime",
+  "disk_usage",
+  "battery_status",
+  "running_apps",
+  "network_status",
+  "browser_status",
+  "display_info",
+  "git_version",
+  "powershell_version",
+  "disk_free",
+  "list_local_mcp",
+]);
+descriptions.codex_tools = "Показать инструменты Codex, установленные на выбранном ноутбуке.";
+readOnly.add("codex_tools");
+for (const [name, spec] of Object.entries(codexTools)) {
+  descriptions[name] = spec.description;
+  extras[name] = spec.props;
+  required[name] = spec.required ?? Object.keys(spec.props);
+  if (spec.readOnly) readOnly.add(name);
+}
+for (const [name, spec] of Object.entries(adminTools)) {
+  descriptions[name] = spec.description;
+  extras[name] = spec.properties;
+  required[name] = spec.required;
+  if (spec.readOnly) readOnly.add(name);
+}
+const jobId = { type: "string", pattern: "^[0-9a-f-]{36}$", minLength: 36, maxLength: 36 };
+export const tools = [
+  {
+    name: "job_submit", description: "Submit one existing device tool without waiting. Returns job_id. Do not resubmit on timeout; use job_status.",
+    inputSchema: { type: "object", properties: { tool: { type: "string", enum: Object.keys(descriptions) }, args: { type: "object" } }, required: ["tool", "args"], additionalProperties: false },
+    annotations: { readOnlyHint: false, destructiveHint: true }
+  },
+  {
+    name: "job_status", description: "Read durable job state and final result. Repeat safely. uncertain means outcome unknown: do not retry automatically.",
+    inputSchema: { type: "object", properties: { job_id: jobId }, required: ["job_id"], additionalProperties: false },
+    annotations: { readOnlyHint: true }
+  },
+  {
+    name: "job_cancel", description: "Cancel a queued job only. Never stops a claimed or running action.",
+    inputSchema: { type: "object", properties: { job_id: jobId }, required: ["job_id"], additionalProperties: false },
+    annotations: { readOnlyHint: false, destructiveHint: false }
+  },
+  {
+    name: "list_devices",
+    description: "List registered laptops and current online status",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: true },
+  },
+  ...Object.entries(descriptions).map(([name, description]) => ({
+    name,
+    description,
+    inputSchema: {
+      type: "object",
+      properties: { device: dev, ...extras[name] },
+      required: required[name] ?? [],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: readOnly.has(name), destructiveHint: !readOnly.has(name) },
+  })),
+];
+
+export function validate(name, args) {
+  if (!Object.hasOwn(descriptions, name) || !args || Array.isArray(args) || typeof args !== "object")
+    throw Error("Invalid tool");
+  const schema = extras[name] ?? {};
+  for (const k of Object.keys(args))
+    if (k !== "device" && !Object.hasOwn(schema, k)) throw Error("Unknown argument");
+  for (const k of required[name] ?? []) if (!Object.hasOwn(args, k)) throw Error("Missing " + k);
+  for (const [k, v] of Object.entries(args)) {
+    if (k !== "device") validateValue(schema[k], v, k);
+  }
+  const limit = name === "file_write_chunk" ? BASE64_LIMIT + 512 : 9000;
+  if (JSON.stringify(args).length > limit) throw Error("Arguments too large");
+}

@@ -1,0 +1,15 @@
+{
+  "codex": {
+    "builtin": "codex-workspace",
+    "tools": [
+      "list_files",
+      "file_info",
+      "search_files",
+      "read_file",
+      "view_image",
+      "create_directory",
+      "write_file",
+      "apply_patch"
+    ]
+  }
+}
