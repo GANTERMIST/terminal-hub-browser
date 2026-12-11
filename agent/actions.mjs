@@ -129,6 +129,13 @@ function localSource(config) {
   return new StreamableHTTPClientTransport(url);
 }
 
+function sourceDescription(name, config) {
+  if (config.command && Array.isArray(config.args))
+    return name + " / MCP command: " + [config.command, ...config.args].join(" ");
+  if (typeof config.url === "string") return name + " / MCP URL: " + config.url;
+  return name + " / MCP: " + String(config.builtin ?? "unknown");
+}
+
 async function exposedTools(client, allow) {
   let cursor;
   const tools = [];
@@ -265,6 +272,11 @@ export function attach(server) {
       const entries = await Promise.all(
         Object.entries(await readConfig()).map(async ([name, config]) => {
           if (config.builtin === "terminal") return [name, config.tools.includes("run_command") ? [terminalTool] : []];
+          if (config.command || typeof config.url === "string") {
+            return [name, {
+              status: "Настроен внешний MCP; запуск выполняется только после отдельного локального подтверждения.",
+            }];
+          }
           try {
             return [name, await using(localSource(config), (c) => exposedTools(c, config.tools))];
           } catch (error) {
@@ -315,7 +327,7 @@ export function attach(server) {
       }
       const preview = JSON.stringify(a.args);
       if (preview.length > 2000) throw Error("Слишком длинные параметры для локальной проверки.");
-      const description = a.source + " / " + a.tool + "\n" + preview;
+      const description = sourceDescription(a.source, config) + "\n" + a.tool + "\n" + preview;
       if (config.builtin === "terminal" && a.tool === "run_command") {
         const result = await runTerminal(a.args, admin.powershell_run, a.timeout_ms);
         return { ...message(JSON.stringify(result)), isError: result.exitCode !== 0 };
