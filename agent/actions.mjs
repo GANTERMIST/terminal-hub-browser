@@ -130,10 +130,20 @@ function localSource(config) {
 }
 
 function sourceDescription(name, config) {
-  if (config.command && Array.isArray(config.args))
-    return name + " / MCP command: " + [config.command, ...config.args].join(" ");
-  if (typeof config.url === "string") return name + " / MCP URL: " + config.url;
-  return name + " / MCP: " + String(config.builtin ?? "unknown");
+  const safeName = String(name).replace(/[\x00-\x1f\x7f]/g, "?").slice(0, 80);
+  if (config.command && Array.isArray(config.args)) {
+    const command = String(config.command).replace(/[\x00-\x1f\x7f]/g, "?").slice(0, 240);
+    return safeName + " / MCP executable: " + command + " / args: " + config.args.length + " (значения скрыты)";
+  }
+  if (typeof config.url === "string") {
+    try {
+      const url = new URL(config.url);
+      return safeName + " / MCP origin: " + url.origin.slice(0, 240) + " / path and parameters скрыты";
+    } catch {
+      return safeName + " / MCP URL: [invalid]";
+    }
+  }
+  return safeName + " / MCP: " + String(config.builtin ?? "unknown").slice(0, 80);
 }
 
 async function exposedTools(client, allow) {
@@ -260,7 +270,7 @@ export function attach(server) {
   );
   tool(
     "list_local_mcp",
-    "Показать разрешённые локальные MCP, инструменты и параметры.",
+    "Показать разрешённые локальные MCP, инструменты и параметры; внешние MCP не запускаются при обнаружении.",
     {},
     async () => {
       const script = fileURLToPath(new URL("configured-mcp.py", import.meta.url));
@@ -274,7 +284,7 @@ export function attach(server) {
           if (config.builtin === "terminal") return [name, config.tools.includes("run_command") ? [terminalTool] : []];
           if (config.command || typeof config.url === "string") {
             return [name, {
-              status: "Настроен внешний MCP; запуск выполняется только после отдельного локального подтверждения.",
+              status: "Внешний MCP не подключается при обнаружении; вызов выполняется только через call_local_mcp после локального подтверждения.",
             }];
           }
           try {
