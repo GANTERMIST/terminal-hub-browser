@@ -2,8 +2,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { policy, toolAllowed } from "../policy.mjs";
 import { devices } from "../devices.mjs";
+import { policy, toolAllowed } from "../policy.mjs";
 import { restrictedEnvironment, textResult } from "./runtime.mjs";
 import { ADMIN_PROTOCOL, DEFAULT_TIMEOUT } from "../admin-tools.mjs";
 
@@ -23,11 +23,24 @@ const headers = {
   "X-Device": device,
   "Content-Type": "application/json",
 };
+import {paused,heartbeat,wakeChannel,eventName,category,build} from "./monitor.mjs";
+// Bind once per Windows device. The pipe accepts no data.
+import {createServer} from "node:net";
+if (process.platform === "win32") {
+  const instance=createServer(socket=>socket.destroy());
+  await new Promise((resolve,reject)=>{
+    instance.once("error",reject);
+    instance.listen("\\\\.\\pipe\\TerminalHub-Agent-"+device,resolve);
+  });
+}
+const events=wakeChannel(url,headers);
 let client;
 let activeJob;
 let connected;
 
 async function post(path, payload) {
+  const start = performance.now();
+  try {
   const response = await fetch(new URL(path, url), {
     method: "POST",
     headers,
@@ -36,10 +49,17 @@ async function post(path, payload) {
     redirect: "error",
   });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  return response.json();
+  return await response.json();
+  } catch (error) {
+    const cause = error.cause?.errors?.[0] ?? error.cause ?? error;
+    const code = String(cause.code ?? error.name);
+    const safe = /^[A-Za-z0-9_]{1,48}$/.test(code) ? code : "unknown";
+    const status = /^HTTP [0-9]{3}$/.test(error.message) ? error.message : "network_or_json";
+    throw Error('route=' + path + ' elapsed_ms=' + Math.round(performance.now()-start) + ' code=' + safe + ' status=' + status);
+  }
 }
 
-async function execute({ tool, args }) {
+async function execute({ id, tool, args }) {
   if (
     !toolAllowed(tool, args) ||
     !args ||
@@ -69,7 +89,9 @@ async function execute({ tool, args }) {
         arguments: diagnostics.has(tool) ? args : { ...args, device: "local" },
       },
       undefined,
-      { timeout }
+      { timeout, ...(tool==="powershell_run"?{onprogress:({message})=>{
+        if(typeof message==="string") void post("/agent/progress",{id,preview:message.slice(-2048)}).catch(()=>{});
+      }}:{}) }
     );
   } catch (error) {
     await client?.close().catch(() => {});
@@ -89,6 +111,9 @@ async function report(id, result) {
 }
 
 async function run(job) {
+  const started = Date.now();
+  const id = /^[a-f0-9-]{36}$/i.test(job.id) ? job.id : "unknown";
+  console.log(new Date().toISOString(), eventName(job), "started", id);
   let result;
   try {
     result = await execute(job);
@@ -99,27 +124,34 @@ async function run(job) {
 
   try {
     await report(job.id, result);
-    console.log(new Date().toISOString(), job.tool, "finished");
+    console.log(new Date().toISOString(), eventName(job), "finished", id, category(result), "elapsed_ms=" + (Date.now()-started));
   } catch (error) {
-    console.warn(new Date().toISOString(), job.tool, "result delivery failed", error.message);
+    console.log(new Date().toISOString(), eventName(job), "result delivery failed", id, error.message);
   }
 }
 
-console.log(new Date().toISOString(), "Starting", device);
+let failures = 0;
+console.log(new Date().toISOString(), "Starting", device, "logging=v2");
 while (true) {
   try {
-    const { job } = await post("/agent/poll", { busy: Boolean(activeJob), admin: ADMIN_PROTOCOL });
-    if (!connected) console.log(new Date().toISOString(), "Connected", device);
+    const pause=await paused();
+    const info={busy:Boolean(activeJob),paused:pause,admin:ADMIN_PROTOCOL,build};
+    await events.connect();
+    const {job}=await post("/agent/poll",info);
+    await heartbeat({...info,device,online:true,notifications:events.online(),busy:!!job||info.busy});
+    if (!connected) console.log(new Date().toISOString(), "Connected", device, "failed_polls=" + failures);
+    failures = 0;
     connected = true;
     if (!activeJob && job)
       activeJob = run(job).finally(() => {
         activeJob = undefined;
       });
   } catch (error) {
-    if (connected !== false) {
+    if (++failures === 1 || failures % 12 === 0) {
       console.log(new Date().toISOString(), "Connection unavailable", error.message);
     }
+    await heartbeat({device,online:false});
     connected = false;
   }
-  await delay(5_000);
+  await events.wait(failures ? Math.min(30000,2500*2**Math.min(failures,4)) : 5000);
 }

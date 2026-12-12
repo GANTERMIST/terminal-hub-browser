@@ -20,6 +20,10 @@ $key = [Security.Cryptography.ProtectedData]::Unprotect(
     [Security.Cryptography.DataProtectionScope]::CurrentUser
 )
 try {
+    $tray = Join-Path $PSScriptRoot 'Tray.ps1'
+    if (Test-Path $tray) {
+        Start-Process powershell.exe -WindowStyle Hidden -ArgumentList "-NoProfile -STA -File `"$tray`"" -ErrorAction SilentlyContinue
+    }
     $env:HUB_TOKEN = ([BitConverter]::ToString($key)).Replace('-', '').ToLowerInvariant()
     [Array]::Clear($key, 0, $key.Length)
     if ((Test-Path -LiteralPath $log) -and (Get-Item -LiteralPath $log).Length -gt 524288) {

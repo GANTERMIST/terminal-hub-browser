@@ -157,7 +157,80 @@ def clear_keys():
         msvcrt.getwch()
 
 
+full_until = 0
+pending_until = 0
+
+def audit(event):
+    try:
+        with (BASE / "consent.log").open("a", encoding="utf-8") as f:
+            f.write(time.strftime("%Y-%m-%dT%H:%M:%SZ ", time.gmtime()) + event + "\n")
+    except OSError:
+        print("Consent log unavailable", flush=True)
+
+warned = False
+duration = 18000
+
+def revoked():
+    flag = BASE / "revoke.flag"
+    if flag.exists():
+        flag.unlink(missing_ok=True)
+        return True
+    return all(_USER32.GetAsyncKeyState(k) & 0x8000 for k in (0x11, 0x12, 0x78))
+
+def mode(full=False):
+    global full_until, pending_until, warned
+    warned = False
+    pending_until = 0
+    full_until = time.monotonic() + duration if full else 0
+    label = ("ПОЛНЫЙ ДОСТУП до " + time.strftime("%H:%M:%S", time.localtime(time.time()+duration))) if full else "ОСТОРОЖНЫЙ"
+    ctypes.windll.kernel32.SetConsoleTitleW("Terminal Hub - local confirmations | " + label)
+    print("\n" + label + " | 1 — осторожный | 2 / 3 / 4 / 5 + Enter — 5 ч / 15 мин / 1 ч / 3 ч. Ctrl+Alt+F9 — отозвать", flush=True)
+    audit(f"mode=full seconds={duration}" if full else "mode=cautious")
+
+def expired():
+    mode()
+    print("Срок истёк. Продлить на 5 часов — 2 и Enter. Завершить — 1. Без ответа доступ останется отключён.", flush=True)
+    ctypes.windll.user32.MessageBeep(0x40)
+
+def controls():
+    global pending_until, duration, warned
+    if revoked():
+        if pending_until or full_until:
+            mode()
+        clear_keys()
+        return
+    if full_until and 0 < full_until-time.monotonic() <= 600 and not warned:
+        warned = True
+        print("До окончания доступа осталось не более 10 минут.", flush=True)
+        try:
+            (BASE / "warning.flag").touch()
+        except OSError:
+            pass
+    now = time.monotonic()
+    if full_until and now >= full_until:
+        expired()
+    if pending_until and now >= pending_until:
+        pending_until = 0
+        print("Переключение отменено.", flush=True)
+    while msvcrt.kbhit():
+        k = msvcrt.getwch()
+        if k in ("\x00", "\xe0"):
+            msvcrt.getwch()
+        elif k == "1":
+            mode()
+        elif k in ("2","3","4","5"):
+            duration = {"2":18000,"3":900,"4":3600,"5":10800}[k]
+            pending_until = time.monotonic()+8
+            print(f"Разрешить действия, включая PowerShell, без Y на {duration//60} мин? Enter — да, Esc — отмена.", flush=True)
+        elif k == "\r" and time.monotonic() < pending_until:
+            mode(True)
+        else:
+            pending_until = 0
+
 def ask(item):
+    global pending_until
+    pending_until = 0
+    reason = "expired"
     req = item["request"]
     if not request_valid(req):
         item["done"].set()
@@ -171,7 +244,7 @@ def ask(item):
     print("LOCAL APPROVAL REQUEST:", flush=True)
     for line in req["description"].split("\n"):
         print("  " + safe_text(line), flush=True)
-    delay = math.inf if req.get("manual") else AUTO_APPROVE_AFTER
+    delay = AUTO_APPROVE_AFTER if time.monotonic() < full_until else math.inf
     if math.isinf(delay):
         print("Manual approval required. Y to allow; N / Esc to deny.", flush=True)
     else:
@@ -182,18 +255,31 @@ def ask(item):
     auto_at = time.monotonic() + delay
     focus_warning = False
     while time.monotonic() < req["deadline"]:
+        if revoked():
+            mode()
+            reason = "revoked"
+            break
         if msvcrt.kbhit():
             key = msvcrt.getwch()
             if key in ("\x00", "\xe0"):
                 msvcrt.getwch()
                 continue
+            if key == "1":
+                mode()
+                reason = "revoked"
+                break
             if key.lower() == "y":
+                reason = "manual"
                 accepted = target is None or restore_after_explicit_confirmation(target)
                 break
             if key.lower() == "n" or key == "\x1b":
+                reason = "denied"
                 break
-        if time.monotonic() >= auto_at:
+        if full_until and time.monotonic() >= full_until:
+            expired()
+        if time.monotonic() >= auto_at and time.monotonic() < full_until:
             if not focus_warning and (target is None or foreground_window() == target):
+                reason = "full"
                 accepted = True
                 break
             if not focus_warning:
@@ -202,6 +288,7 @@ def ask(item):
         time.sleep(0.01)
     item["accepted"] = accepted and time.monotonic() < req["deadline"]
     item["done"].set()
+    audit("approval=" + ("allowed" if item["accepted"] else "blocked") + " reason=" + reason)
     print("APPROVED" if item["accepted"] else "DENIED / EXPIRED", flush=True)
 
 
@@ -219,11 +306,13 @@ def main():
     pos = log.stat().st_size if log.exists() else 0
     with Listener(PIPE, family="AF_PIPE", authkey=read_key(create=True)) as listener:
         threading.Thread(target=serve, args=(listener, requests), daemon=True).start()
-        print(f"Terminal Hub | local approvals | Y/N | auto-approve after {AUTO_APPROVE_AFTER * 1000:g} ms | IPC timeout {LIMIT:g} s", flush=True)
-        print("Keep this console open to handle approval requests.", flush=True)
+        clear_keys()
+        mode()
+        print("Y — разрешить, N / Esc — отказать. Оставьте окно открытым.", flush=True)
         while True:
+            controls()
             try:
-                item = requests.get(timeout=0.5)
+                item = requests.get(timeout=0.15)
             except queue.Empty:
                 if log.exists():
                     try:

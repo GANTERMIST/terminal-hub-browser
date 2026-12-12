@@ -4,3 +4,4 @@ __pycache__/
 *.dpapi
 *.log
 .dev.vars
+installer/payload.zip

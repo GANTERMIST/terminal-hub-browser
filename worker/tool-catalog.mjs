@@ -1,7 +1,16 @@
+import {transferSpec} from "./transfer.mjs";
 import { codexTools } from "./codex-tools.mjs";
 import { adminTools, BASE64_LIMIT, validateValue } from "../admin-tools.mjs";
 
 const descriptions = {
+  clipboard_read:"Read clipboard text with consent",
+  clipboard_write:"Replace clipboard text with consent",
+  window_list:"List visible windows with titles",
+  window_focus:"Focus application by PID",
+  list_processes:"List process names and memory",
+  resource_monitor:"CPU, memory and maximum GPU engine usage",
+  get_logs:"Last 20 sanitized job summaries",
+  connection_diagnostics:"Last poll status and transport",
   system_status: "Combined system overview: CPU, memory, disk, OS and uptime.",
   cpu_info: "CPU model and logical cores",
   memory_info: "RAM usage and free memory",
@@ -33,6 +42,8 @@ const dev = {
 const int = (min, max) => ({ type: "integer", minimum: min, maximum: max });
 const point = { x: int(0, 20000), y: int(0, 20000) };
 const extras = {
+  clipboard_write:{text:{type:"string",minLength:1,maxLength:4096}},
+  window_focus:{pid:int(1,2147483647)},
   open_url: { url: { type: "string", minLength: 1, maxLength: 2048 } },
   youtube_search: { query: { type: "string", minLength: 1, maxLength: 300 } },
   mouse_click: {
@@ -58,6 +69,7 @@ const extras = {
   },
 };
 const required = {
+  clipboard_write:["text"],window_focus:["pid"],
   open_url: ["url"],
   youtube_search: ["query"],
   mouse_click: ["x", "y"],
@@ -98,6 +110,9 @@ for (const [name, spec] of Object.entries(adminTools)) {
 }
 const jobId = { type: "string", pattern: "^[0-9a-f-]{36}$", minLength: 36, maxLength: 36 };
 export const tools = [
+  transferSpec,
+  {name:"agent_status",description:"Online, paused, build and notifications per device",inputSchema:{type:"object",properties:{},additionalProperties:false},annotations:{readOnlyHint:true}},
+  {name:"job_output",description:"Read latest temporary PowerShell output or completed job result",inputSchema:{type:"object",properties:{job_id:jobId},required:["job_id"],additionalProperties:false},annotations:{readOnlyHint:true}},
   {
     name: "job_submit", description: "Submit one existing device tool without waiting. Returns job_id. Do not resubmit on timeout; use job_status.",
     inputSchema: { type: "object", properties: { tool: { type: "string", enum: Object.keys(descriptions) }, args: { type: "object" } }, required: ["tool", "args"], additionalProperties: false },

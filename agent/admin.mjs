@@ -104,15 +104,28 @@ export function adminHandlers({ approve, env }) {
   }
 
   const handlers = {
-    async powershell_run({ script, cwd, timeout_ms = DEFAULT_TIMEOUT }) {
+    async powershell_run({ script, cwd, timeout_ms = DEFAULT_TIMEOUT }, progress) {
       if (!terminalCommandAllowed(script)) throw Error("Команда запрещена или недопустима.");
       const working = await directory(cwd ?? env.USERPROFILE);
       await approve("Выполнить Windows PowerShell в " + working + "\nЛимит " + timeout_ms + " мс\n" + script);
       if (await directory(working) !== working) throw Error("Рабочий каталог изменился.");
       const encoded = Buffer.from("$OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false);\r\n" + script, "utf16le").toString("base64");
-      const { stdout } = await run("python.exe", ["-I", supervisor, String(timeout_ms), encoded], {
+      const pending = run("python.exe", ["-I", supervisor, String(timeout_ms), encoded, progress ? "preview" : "final"], {
         env, cwd: working, windowsHide: true, timeout: timeout_ms + 8000, maxBuffer: 1_100_000,
       });
+      if (progress) {
+        let buffer="", index=0;
+        pending.child.stderr.setEncoding("utf8").on("data",chunk=>{
+          const parts=(buffer+chunk).split("\n");
+          buffer=parts.pop().slice(-30000);
+          for(const line of parts) {
+            try { const preview=JSON.parse(line);
+              if(typeof preview==="string") progress(++index, preview.slice(-2048));
+            } catch { /* ignore non-protocol diagnostic */ }
+          }
+        });
+      }
+      const {stdout}=await pending;
       const result = JSON.parse(stdout);
       return { ...textResult(JSON.stringify(result)), isError: result.timed_out || result.exit_code !== 0 };
     },

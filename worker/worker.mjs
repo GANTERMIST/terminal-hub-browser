@@ -1,3 +1,5 @@
+import {panel} from "./panel.mjs";
+import {transfer} from "./transfer.mjs";
 import { usagePage } from "./usage.mjs";
 import { policy, visible, toolAllowed } from "../policy.mjs";
 import { codexTools } from "./codex-tools.mjs";
@@ -44,7 +46,13 @@ async function submit(env, name, args) {
 }
 async function execute(env, name, args) {
  
-  if (name === "list_devices") return text(await hub(env).list());
+  if (!visible(name)) throw Error("Tool disabled");
+  if (name==="file_transfer") return text(await transfer(args,async(tool,params)=>{
+    const result=await execute(env,tool,params);
+    if(result.isError) throw Error("Transfer failed at "+tool);
+    return JSON.parse(result.content[0].text);
+  }));
+  if (name === "list_devices" || name === "agent_status") return text(await hub(env).list());
   if (name === "job_submit") {
     if (!args || Array.isArray(args) || Object.keys(args).length !== 2 ||
         typeof args.tool !== "string" || args.tool === "codex_tools" ||
@@ -52,10 +60,11 @@ async function execute(env, name, args) {
     const { id } = await submit(env, args.tool, args.args);
     return text({ job_id: id, state: "queued" });
   }
-  if (name === "job_status" || name === "job_cancel") {
+  if (name === "job_output" || name === "job_status" || name === "job_cancel") {
     if (!args || Object.keys(args).length !== 1 ||
         !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(args.job_id ?? "")) throw Error("Invalid job_id");
     const h = hub(env);
+    if (name === "job_output") return text(await h.output(args.job_id));
     if (name === "job_cancel") return text({ job_id: args.job_id, cancelled: await h.cancel(args.job_id) });
     const row = await h.status(args.job_id);
     if (!row) return text({ job_id: args.job_id, state: "not_found" });
@@ -143,17 +152,19 @@ const defaultHandler = {
   async fetch(req, env) {
     const path = new URL(req.url).pathname;
     if (path === "/" || path === "/usage") return usagePage(req, env);
+    if (path === "/dashboard" && req.method==="GET") return panel();
     if (path === "/health") return json({ service: "terminal-hub", status: "ok" });
-    if (path === "/agent/poll" || path === "/agent/finish") {
-      if (req.method !== "POST") return json({ error: "method" }, 405);
+    if (["/agent/events","/agent/poll","/agent/finish","/agent/progress"].includes(path)) {
+      if (req.method !== (path.endsWith("events")?"GET":"POST")) return json({ error: "method" }, 405);
       const id = req.headers.get("x-device");
       if (
         !["ar","al13"].includes(id) || !devices.includes(id) ||
         !(await valid(bearer(req), id === "ar" ? env.AR_HASH : env.AL13_HASH))
       )
         return json({ error: "unauthorized" }, 401);
+      if (path.endsWith("events")) return hub(env).fetch(new Request(req.url,{headers:{"X-Device":id,Upgrade:req.headers.get("upgrade")||""}}));
       const raw = await req.text();
-      if (raw.length > (path.endsWith("finish") ? 1600000 : 2000))
+      if (raw.length > (path.endsWith("finish") ? 1600000 : path.endsWith("progress") ? 14000 : 2000))
         return json({ error: "too large" }, 413);
       let b;
       try {
@@ -161,7 +172,8 @@ const defaultHandler = {
       } catch {
         return json({ error: "invalid JSON" }, 400);
       }
-      if (path.endsWith("poll")) return json({ job: await hub(env).poll(id, b.busy === true, b.admin) });
+      if (path.endsWith("progress")) return json({ok:await hub(env).progress(id,b.id,b.preview)});
+      if (path.endsWith("poll")) return json({ job: await hub(env).poll(id, b.busy === true, b.admin,b) });
       return json({ ok: await hub(env).finish(id, b.id, b.result) });
     }
     if (path === "/owner-check" && req.method === "POST") {

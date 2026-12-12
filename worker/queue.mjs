@@ -12,6 +12,7 @@ export class TerminalHub extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
+    this.previews = new Map();
     this.seen = new Map();
     this.waiters = new Map();
     this.lastCleanup = 0;
@@ -26,6 +27,31 @@ export class TerminalHub extends DurableObject {
     this.sql.exec("CREATE INDEX IF NOT EXISTS jobs_created ON jobs(created)");
     this.sql.exec("CREATE INDEX IF NOT EXISTS jobs_done_chunks_created ON jobs(created) WHERE tool='file_read_chunk' AND state='done'");
   }
+  async fetch(req) {
+    const id = req.headers.get("x-device");
+    if (!devices.includes(id) || req.headers.get("Upgrade")?.toLowerCase() !== "websocket")
+      return new Response(null,{status:400});
+    const [client,server] = Object.values(new WebSocketPair());
+    for (const old of this.ctx.getWebSockets(id)) old.close(1000,"Reconnected");
+    this.ctx.acceptWebSocket(server,[id]);
+    return new Response(null,{status:101,webSocket:client});
+  }
+  webSocketMessage(socket) { socket.close(1008,"Receive only"); }
+  webSocketClose(socket,code) { socket.close(1000); }
+  webSocketError() {}
+  progress(device,id,preview) {
+    if(typeof preview!=="string" || preview.length>2048 || typeof id!=="string") return false;
+    const row=Array.from(this.sql.exec("SELECT id FROM jobs WHERE device=? AND id=? AND state='claimed' AND tool='powershell_run' AND created>?",device,id,Date.now()-EXECUTION_TTL))[0];
+    if(!row) return false;
+    this.previews.set(device,{id,preview,at:Date.now()});
+    return true;
+  }
+  output(id) {
+    const job=this.status(id);
+    if(!job) return {state:"not_found"};
+    const p=this.previews.get(job.device);
+    return {state:job.state,preview:job.state==="claimed" && p?.id===id ? p.preview:null, result:job.result};
+  }
   async list() {
     const rows = Array.from(this.sql.exec("SELECT * FROM devices"));
     return devices.map((id) => {
@@ -33,12 +59,12 @@ export class TerminalHub extends DurableObject {
       return {
         device: id,
         online: !!r && Date.now() - r.last_seen < 30000,
-        busy: !!r?.busy,
+        busy: !!r?.busy, build:r?.build ?? null, paused:!!r?.paused, notifications:!!this.ctx.getWebSockets?.(id).length,
         last_seen: r ? new Date(r.last_seen).toISOString() : null,
       };
     });
   }
-  async poll(id, busy, admin) {
+  async poll(id, busy, admin, info={}) {
     const now = Date.now();
     return this.ctx.storage.transactionSync(() => {
       if (now - this.lastCleanup >= 60000) {
@@ -50,7 +76,7 @@ export class TerminalHub extends DurableObject {
       const prev = this.seen.get(id);
       const state = busy ? 1 : 0;
       const write = !prev || prev.busy !== state || now - prev.persisted >= 20000;
-      this.seen.set(id, { id, last_seen: now, busy: state, admin, persisted: write ? now : prev.persisted });
+      this.seen.set(id, { id, last_seen: now, busy: state, admin, build: info.build==="2.0-preview.1"?info.build:null, paused:info.paused===true, persisted: write ? now : prev.persisted });
       if (write)
         this.sql.exec(
           "INSERT INTO devices VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET last_seen=excluded.last_seen,busy=excluded.busy",
@@ -58,7 +84,7 @@ export class TerminalHub extends DurableObject {
           now,
           state
         );
-      if (busy) return null;
+      if (busy || info.paused===true) return null;
       const j = Array.from(
         this.sql.exec(
           "SELECT id,tool,args FROM jobs WHERE device=? AND state='queued' AND created>? ORDER BY created LIMIT 1",
@@ -97,6 +123,7 @@ export class TerminalHub extends DurableObject {
         this.sql.exec("UPDATE jobs SET state='done',result=? WHERE id=?", JSON.stringify(result), jobId);
       return true;
     });
+    if (ok && this.previews.get(id)?.id===jobId) this.previews.delete(id);
     if (ok) this.waiters.get(jobId)?.();
     return ok;
   }
@@ -107,8 +134,9 @@ export class TerminalHub extends DurableObject {
       if (online.length !== 1) throw Error("Select ar or al13 explicitly");
       target = online[0].device;
     }
+    if (list.some(x=>x.device===target && x.paused)) throw Error("Agent paused");
     if (!list.some((x) => x.device === target && x.online)) throw Error("Device offline: " + target);
-    return this.ctx.storage.transactionSync(() => {
+    const queued = this.ctx.storage.transactionSync(() => {
       if (Object.hasOwn(adminTools, name) && this.seen.get(target)?.admin !== ADMIN_PROTOCOL)
         throw Error("Wait for the updated agent to check in: " + target);
       this.expire(Date.now());
@@ -132,6 +160,10 @@ export class TerminalHub extends DurableObject {
       );
       return id;
     });
+    for (const socket of this.ctx.getWebSockets?.(target) ?? []) {
+      try { socket.send("ready"); } catch { /* poll fallback */ }
+    }
+    return queued;
   }
   result(id) {
     return this.ctx.storage.transactionSync(() => {
@@ -160,6 +192,7 @@ export class TerminalHub extends DurableObject {
     });
   }
   expire(now) {
+    for (const [device,p] of this.previews) if(now-p.at>EXECUTION_TTL) this.previews.delete(device);
     this.sql.exec(
       "UPDATE jobs SET state='expired',args=CASE WHEN tool='file_write_chunk' THEN '{}' ELSE args END WHERE state='queued' AND created<=?",
       now - QUEUE_TTL

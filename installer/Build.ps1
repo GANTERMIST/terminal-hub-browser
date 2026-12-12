@@ -1,18 +1,20 @@
 $ErrorActionPreference = 'Stop'
-$src = Join-Path $env:USERPROFILE 'Desktop\Terminal Hub'
+$src = Split-Path $PSScriptRoot
 $out = $PSScriptRoot
 $stage = Join-Path $out ('payload-' + [guid]::NewGuid().ToString('N'))
 New-Item "$stage\agent" -ItemType Directory -Force | Out-Null
 try {
-  $rootFiles = @('Install.ps1','policy.mjs','devices.mjs','admin-tools.mjs','README.md')
+  $rootFiles = @('Install.ps1','policy.mjs','devices.mjs','admin-tools.mjs','README.md','settings-server.mjs','permissions.html','dashboard.html','open-settings.vbs')
   foreach($f in $rootFiles){Copy-Item -LiteralPath "$src\$f" -Destination "$stage\$f"}
-  $agentFiles = @('actions.mjs','admin.mjs','background-agent.vbs','codex-consent.py','codex-workspace.mjs','configured-mcp.py','consent_terminal.py','desktop.py','diagnostics.mjs','hub-agent.mjs','LICENSE','NOTICE','package-lock.json','package.json','powershell-job.py','runtime.mjs','server.mjs','smoke-test.mjs','start-agent.ps1','terminal-commands.mjs','verify-codex-workspace.mjs')
+  New-Item "$stage\docs" -ItemType Directory | Out-Null
+  Copy-Item "$src\docs\ARCHITECTURE.html" "$stage\docs"
+  $agentFiles = @('monitor.mjs','windows-tools.mjs','Tray.ps1','actions.mjs','admin.mjs','background-agent.vbs','codex-consent.py','codex-workspace.mjs','configured-mcp.py','consent_terminal.py','desktop.py','diagnostics.mjs','hub-agent.mjs','LICENSE','NOTICE','package-lock.json','package.json','powershell-job.py','runtime.mjs','server.mjs','smoke-test.mjs','start-agent.ps1','terminal-commands.mjs','verify-codex-workspace.mjs')
   foreach($f in $agentFiles){Copy-Item -LiteralPath "$src\agent\$f" -Destination "$stage\agent\$f"}
   # Do not package the host's credentials, configuration, worker, node_modules, logs or workspace.
   $utf8 = New-Object Text.UTF8Encoding($false)
   [IO.File]::WriteAllText("$stage\agent\local-mcp.json",'{}',$utf8)
   $policy = Get-Content -LiteralPath "$src\permissions.json" -Raw | ConvertFrom-Json
-  $policy.desktopAutoApproveMs = $null
+  $policy.desktopAutoApproveMs = 100
   $policy.rememberWorkspace = $false
   $policy.localTools = [pscustomobject]@{}
   $policy.hubTools = @('list_devices')
@@ -20,17 +22,17 @@ try {
   [IO.File]::WriteAllText("$stage\permissions.json",($policy | ConvertTo-Json -Depth 20),$utf8)
   $policy.actions = @()
   [IO.File]::WriteAllText("$stage\permissions.diagnostics.json",($policy | ConvertTo-Json -Depth 20),$utf8)
-  $f="$stage\Install.ps1"; $s=Get-Content $f -Raw
+  $f="$stage\Install.ps1"; $s=Get-Content $f -Raw -Encoding UTF8
   $s=$s.Replace('[switch]$SkipDependencies','[switch]$SkipDependencies, [switch]$Direct, [switch]$NoAutoStart')
   $s=$s.Replace('if (!$ProxyUrl) {','if (!$ProxyUrl -and !$Direct) {')
-  $s=$s.Replace('$consoleAction = New-ScheduledTaskAction','if ($Direct) { $agentArguments += '' -Direct'' }'+"\r\n"+'$consoleAction = New-ScheduledTaskAction')
-  $s=$s.Replace('    Write-Output "Terminal Hub connected as $Device. Task backup: $backup"','    foreach ($name in $taskNames) { $t=Get-ScheduledTask -TaskName $name; $tr=@($t.Triggers); if ($tr.Count) { foreach($one in $tr){$one.Enabled = !$NoAutoStart}; Set-ScheduledTask -TaskName $name -Trigger $tr | Out-Null } }'+"\r\n"+'    Write-Output "Terminal Hub connected as $Device. Task backup: $backup"')
+  $s=$s.Replace('$consoleAction = New-ScheduledTaskAction','if ($Direct) { $agentArguments += '' -Direct'' }'+"`r`n"+'$consoleAction = New-ScheduledTaskAction')
+  $s=$s.Replace('    Write-Output "Terminal Hub connected as $Device. Task backup: $backup"','    foreach ($name in $taskNames) { $t=Get-ScheduledTask -TaskName $name; $tr=@($t.Triggers); if ($tr.Count) { foreach($one in $tr){$one.Enabled = !$NoAutoStart}; Set-ScheduledTask -TaskName $name -Trigger $tr | Out-Null } }'+"`r`n"+'    Write-Output "Terminal Hub connected as $Device. Task backup: $backup"')
   $s=$s.Replace('Set-ScheduledTask -TaskName $name -Action $previous.Actions | Out-Null','Set-ScheduledTask -TaskName $name -Action $previous.Actions -Trigger $previous.Triggers | Out-Null')
   if($s -notmatch '\$NoAutoStart' -or $s -notmatch 'if \(\$Direct\)'){throw 'Install script patch failed'}
   [IO.File]::WriteAllText($f,$s,$utf8)
-  $f="$stage\agent\start-agent.ps1"; $s=Get-Content $f -Raw
+  $f="$stage\agent\start-agent.ps1"; $s=Get-Content $f -Raw -Encoding UTF8
   $s=$s.Replace('[string]$ProxyUrl','[string]$ProxyUrl, [switch]$Direct')
-  $s=$s.Replace('if ($ProxyUrl) {','if ($Direct) { Remove-Item Env:HTTP_PROXY,Env:HTTPS_PROXY,Env:ALL_PROXY,Env:NODE_USE_ENV_PROXY -ErrorAction SilentlyContinue }'+"\r\n"+'if ($ProxyUrl) {')
+  $s=$s.Replace('if ($ProxyUrl) {','if ($Direct) { Remove-Item Env:HTTP_PROXY,Env:HTTPS_PROXY,Env:ALL_PROXY,Env:NODE_USE_ENV_PROXY -ErrorAction SilentlyContinue }'+"`r`n"+'if ($ProxyUrl) {')
   [IO.File]::WriteAllText($f,$s,$utf8)
   foreach($f in @('Preflight.ps1','Manage.ps1','GUIDE.md')){Copy-Item -LiteralPath "$out\$f" -Destination "$stage\$f"}
   foreach($f in (Get-ChildItem $stage -Recurse -Filter '*.ps1')) {

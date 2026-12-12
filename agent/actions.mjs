@@ -1,6 +1,7 @@
 import { policy, localAllowed, visible } from "../policy.mjs";
 import { spawn, execFile } from "node:child_process";
 import { promisify } from "node:util";
+import {attachWindows} from "./windows-tools.mjs";
 import { terminalTool, runTerminal } from "./terminal-commands.mjs";
 import { readFile } from "node:fs/promises";
 import { hostname } from "node:os";
@@ -43,7 +44,7 @@ async function desktop(action, args, description) {
   await verifyHash(localHelper, "fbe6136b260de031def592acccb04336798c4d31db4e928da5014e7218285d50");
   await verifyHash(
     fileURLToPath(new URL("consent_terminal.py", import.meta.url)),
-    "5f210917ea1718321b439c9cd591b347eda90882f5c460204d18cc5a07391db8"
+    "312963eb9e2862a74917303464d4cc61bd9267d541f3dd5d881ea426e367b701"
   );
   const child = spawn("python.exe", [localHelper], { env: safeEnv, windowsHide: true, timeout: 35000 });
   let output = "";
@@ -168,19 +169,24 @@ export function attach(server) {
     server.registerTool(
       name,
       { description, inputSchema: { device, ...schema }, annotations: { readOnlyHint: readOnly } },
-      ({ device: target, ...args }) => {
+      ({ device: target, ...args }, extra) => {
         if (target !== "local") throw Error("Выберите устройство через облачный Terminal Hub.");
-        return local(args);
+        return local(args,extra);
       }
     );
   }
+  attachWindows(tool,desktop,safeEnv);
   const admin = adminHandlers({
     approve: (description) => desktop("approve_manual", {}, description),
     env: safeEnv,
   });
   for (const [name, spec] of Object.entries(adminTools)) {
-    tool(name, spec.description, adminSchema(name), async (args) => {
-      const result = await admin[name](args);
+    tool(name, spec.description, adminSchema(name), async (args,extra) => {
+      const progressToken=extra?._meta?.progressToken;
+      const progress=progressToken==null ? undefined : (progress,message)=>extra.sendNotification({
+        method:"notifications/progress", params:{progressToken,progress,message}
+      }).catch(()=>{});
+      const result = await admin[name](args,progress);
       return result.content ? result : message(JSON.stringify(result));
     }, spec.readOnly);
   }

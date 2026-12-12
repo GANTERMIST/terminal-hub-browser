@@ -17,7 +17,7 @@ internal static class Program {
         if(args.Length==1 && args[0]=="--self-test") {
             using(var s=Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip"))
             using(var z=new ZipArchive(s,ZipArchiveMode.Read)) {
-                string[] required={"Install.ps1","agent/hub-agent.mjs","permissions.json","agent/consent_terminal.py","GUIDE.md","Manage.ps1"};
+                string[] required={"Install.ps1","agent/hub-agent.mjs","permissions.json","agent/consent_terminal.py","GUIDE.md","Manage.ps1","agent/monitor.mjs","agent/Tray.ps1","docs/ARCHITECTURE.html","dashboard.html"};
                 foreach(var f in required) if(z.GetEntry(f)==null && z.GetEntry(f.Replace('/','\\'))==null) return 2;
                 return 0;
             }

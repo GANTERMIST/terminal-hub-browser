@@ -14,3 +14,22 @@ test('submit, claim, repeated status and repeated finish, after object restart',
 test('running command survives 55 s and two-minute cleanup, rejects second pending job',async()=>{const {h,db}=setup();await h.poll('al13',false);const id=await h.queue('al13','git_version',{});await h.poll('al13',false);db.prepare('UPDATE jobs SET created=? WHERE id=?').run(Date.now()-600000,id);h.lastCleanup=0;await h.poll('al13',true);assert.equal(h.status(id).state,'claimed');await assert.rejects(h.queue('al13','git_version',{}),/pending/);assert.equal(await h.cancel(id),false);assert.equal(await h.finish('al13',id,result),true);assert.equal(h.status(id).state,'succeeded');});
 test('cancel queued, expire unclaimed without running it, retain error result',async()=>{const {h,db}=setup();await h.poll('al13',false);let id=await h.queue('al13','git_version',{});assert.equal(await h.cancel(id),true);assert.equal(h.status(id).state,'cancelled');assert.equal(await h.poll('al13',false),null);id=await h.queue('al13','git_version',{});db.prepare('UPDATE jobs SET created=? WHERE id=?').run(Date.now()-20000,id);assert.equal(h.status(id).state,'expired');assert.equal(await h.poll('al13',false),null);id=await h.queue('al13','git_version',{});await h.poll('al13',false);await h.finish('al13',id,{...result,isError:true});assert.equal(h.status(id).state,'failed');});
 test('uncertain outcome is never automatically replayed; results expire',async()=>{const {h,db}=setup();await h.poll('al13',false);const id=await h.queue('al13','git_version',{});await h.poll('al13',false);db.prepare('UPDATE jobs SET created=? WHERE id=?').run(Date.now()-7201000,id);assert.equal(h.status(id).state,'uncertain');assert.equal(await h.poll('al13',false),null);db.prepare('UPDATE jobs SET created=? WHERE id=?').run(Date.now()-86401000,id);h.lastCleanup=0;await h.poll('al13',false);assert.equal(h.status(id),null);});
+
+test('pause blocks new work, websocket only signals, preview stays isolated',async()=>{
+  const {h}=setup();
+  const messages=[];
+  h.ctx.getWebSockets=id=>[{send:value=>messages.push([id,value])}];
+  await h.poll("ar",false,1,{paused:true});
+  await assert.rejects(h.queue("ar","powershell_run",{}),/paused/);
+  await h.poll("ar",false,1);
+  const id=await h.queue("ar","powershell_run",{script:"Get-Date"});
+  assert.deepEqual(messages,[["ar","ready"]]);
+  assert.equal(h.progress("ar",id,"early"),false);
+  await h.poll("ar",false,1);
+  assert.equal(h.progress("al13",id,"wrong"),false);
+  assert.equal(h.progress("ar",id,"x".repeat(2049)),false);
+  assert.equal(h.progress("ar",id,"partial"),true);
+  assert.equal(h.output(id).preview,"partial");
+  await h.finish("ar",id,result);
+  assert.deepEqual(h.output(id),{state:"succeeded",preview:null,result});
+});

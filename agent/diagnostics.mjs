@@ -1,5 +1,6 @@
 import { visible } from "../policy.mjs";
 import { textResult } from "./runtime.mjs";
+import {open,readFile} from "node:fs/promises";
 import os from "node:os";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -21,7 +22,21 @@ const memory = () => ({
   usedPercent: Math.round(100 * (1 - os.freemem() / os.totalmem())),
 });
 const cpu = () => ({ model: os.cpus()[0]?.model, logicalCores: os.cpus().length });
+const state=join(process.env.LOCALAPPDATA,"TerminalHub");
+export async function summaries(){
+  const f=await open(join(state,"agent.log"),"r");
+  try{
+    const b=Buffer.alloc(32768);
+    const {bytesRead}=await f.read(b,0,b.length,Math.max(0,(await f.stat()).size-b.length));
+    return b.toString("utf8",0,bytesRead).split(/\r?\n/).filter(line=>/^[0-9T:Z.-]+ [a-z0-9_/-]+ finished [0-9a-f-]{36} [a-z_]+ elapsed_ms=\d+$/i.test(line)).slice(-20);
+  }finally{await f.close();}
+}
 const queries = {
+  get_logs:summaries,
+  connection_diagnostics:async()=>{
+    const {at,online,notifications,paused,build}=JSON.parse(await readFile(join(state,"status.json"),"utf8"));
+    return {age_ms:Date.now()-at,online,notifications,paused,build};
+  },
   system_status: async () => ({
     device: os.hostname(),
     os: os.version(),

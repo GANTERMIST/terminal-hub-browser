@@ -73,6 +73,16 @@ def main():
         reader = threading.Thread(target=drain, args=(pipe, streams[index], truncated, index), daemon=True)
         reader.start()
         readers.append(reader)
+    if sys.argv[3:4] == ["preview"]:
+        def previews():
+            last = 0
+            for _ in range(32):
+                if threading.Event().wait(2) or child.poll() is not None:
+                    return
+                if len(streams[0]) != last:
+                    last = len(streams[0])
+                    print(json.dumps(streams[0][-2048:].decode("utf-8", errors="replace")), file=sys.stderr, flush=True)
+        threading.Thread(target=previews, daemon=True).start()
     timed_out = False
     try:
         child.wait(timeout=int(sys.argv[1]) / 1000)

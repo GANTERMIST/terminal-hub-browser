@@ -4,6 +4,7 @@ import {readFileSync,writeFileSync,renameSync,rmSync,openSync,closeSync} from "n
 import {fileURLToPath} from "node:url";
 import {spawn} from "node:child_process";
 
+const panel=process.argv.includes("--dashboard");
 const policy = fileURLToPath(new URL("./permissions.json", import.meta.url));
 const html = new URL("./permissions.html",import.meta.url);
 const session = randomBytes(32).toString("hex");
@@ -16,7 +17,15 @@ const server = http.createServer(async (req,res) => {
   };
   if ("http://"+req.headers.host !== origin) return send(403,"Доступ закрыт");
   try {
-    if (req.method==="GET" && req.url==="/") return send(200,readFileSync(html),"text/html; charset=utf-8");
+    if (req.method==="GET" && req.url==="/") return send(200,readFileSync(panel?new URL("./dashboard.html",import.meta.url):html),"text/html; charset=utf-8");
+    if(req.url==="/guide" && req.method==="GET")return send(200,readFileSync(new URL("./docs/ARCHITECTURE.html",import.meta.url)),"text/html; charset=utf-8");
+    if(panel){
+      if(req.method!=="GET"||req.url!=="/status"||req.headers.authorization!=="Bearer "+session)return send(403,"Доступ закрыт");
+      const {summaries}=await import("./agent/diagnostics.mjs");
+      const state=JSON.parse(readFileSync(process.env.LOCALAPPDATA+"/TerminalHub/status.json","utf8"));
+      lastRequest=Date.now();
+      return send(200,JSON.stringify({state,jobs:await summaries()}),"application/json");
+    }
     if (req.url!=="/policy" || req.headers.authorization!=="Bearer "+session) return send(403,"Доступ закрыт");
     lastRequest=Date.now();
     if (req.method==="GET") {

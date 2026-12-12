@@ -1,0 +1,19 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Terminal Hub · Состояние</title>
+<style>body{background:#102e32;color:#e3fff6;font:16px/1.6 system-ui;margin:6vw auto;padding:0 6%;max-width:940px}h1{font-size:clamp(28px,6vw,56px);line-height:1.2}small{color:#75ebbe}main{background:white;color:#183d39;border-radius:20px;padding:24px}li{padding:10px 0;border-bottom:1px solid #ccc;overflow-wrap:anywhere}button{background:#82eac4;border:none;border-radius:8px;padding:12px;cursor:pointer}ul{padding:0;list-style:none}a{color:inherit}</style>
+<small>TERMINAL HUB / ЛОКАЛЬНАЯ ПАНЕЛЬ</small><h1 id="device">Проверяю связь…</h1><p id="status"></p><main><b>Последние задания</b><ul id="rows"></ul><button id="refresh">Обновить</button> <a href="/guide">Как это работает</a></main>
+<script>
+const session=location.hash.slice(1);history.replaceState(null,"",location.pathname);
+const by=id=>document.getElementById(id);
+async function update(){
+try{
+ const res=await fetch("/status",{headers:{Authorization:"Bearer "+session}});
+ if(!res.ok)throw Error();
+ const {state,jobs}=await res.json();
+ const live=state.online&&Date.now()-state.at<30000;
+ by("device").textContent=state.device.toUpperCase()+" · "+(!live?"Нет связи":state.paused?"Пауза":state.busy?"В работе":"На связи");
+ by("status").textContent=[state.build,state.notifications?"HTTPS + WebSocket":"HTTPS",new Date(state.at).toLocaleString()].join("  /  ");
+ by("rows").replaceChildren(...jobs.reverse().map(line=>{const el=document.createElement("li");const [time,tool,,id,category,ms]=line.split(" ");el.title=id;el.textContent=[new Date(time).toLocaleTimeString(),tool,category,ms.split("=")[1]+" мс"].join(" · ");return el}));
+ if(!jobs.length)by("rows").textContent="Завершённых заданий пока нет.";
+}catch{by("device").textContent="Нет данных агента";by("status").textContent="Проверьте агент и заново откройте панель через меню в трее."}}
+by("refresh").onclick=update;update();setInterval(update,5000);
+</script></html>

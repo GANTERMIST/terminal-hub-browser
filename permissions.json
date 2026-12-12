@@ -12,7 +12,9 @@
     "running_apps",
     "network_status",
     "browser_status",
-    "display_info"
+    "display_info",
+    "connection_diagnostics",
+    "get_logs"
   ],
   "actions": [
     "take_screenshot",
@@ -32,7 +34,11 @@
     "file_read_chunk",
     "file_write_chunk",
     "file_commit",
-    "file_close"
+    "file_close",
+    "window_list",
+    "window_focus",
+    "list_processes",
+    "resource_monitor"
   ],
   "devices": [
     "ar",
@@ -42,7 +48,10 @@
     "list_devices",
     "job_submit",
     "job_status",
-    "job_cancel"
+    "job_cancel",
+    "agent_status",
+    "job_output",
+    "file_transfer"
   ],
   "ownerCheck": [
     "list_devices",
