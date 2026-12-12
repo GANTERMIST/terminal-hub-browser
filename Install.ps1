@@ -1,15 +1,19 @@
 ﻿param(
-    [ValidateSet('ar', 'al13')][string]$Device,
+    [ValidatePattern('^[a-z][a-z0-9_]{0,30}$')][string]$Device,
     [ValidatePattern('^https?://[a-zA-Z0-9.\-]+:[0-9]{1,5}$')][string]$ProxyUrl,
-    [switch]$SkipDependencies
+    [switch]$SkipDependencies, [switch]$Direct, [switch]$NoAutoStart, [switch]$AutoStart
 )
 $ErrorActionPreference = 'Stop'
 $state = Join-Path $env:LOCALAPPDATA 'TerminalHub'
+$devices = (Get-Content (Join-Path $PSScriptRoot 'permissions.json') -Raw -Encoding UTF8 | ConvertFrom-Json).devices
+if ($Direct -and $ProxyUrl) { throw 'Choose Direct or ProxyUrl' }
+if ($AutoStart -and $NoAutoStart) { throw 'Conflicting startup options' }
 if (!$Device) {
-    $registered = @('ar', 'al13' | Where-Object { Test-Path -LiteralPath (Join-Path $state "$_.dpapi") })
+    $registered = @($devices | Where-Object { Test-Path -LiteralPath (Join-Path $state "$_.dpapi") })
     if ($registered.Count -ne 1) { throw 'Specify the registered device using -Device.' }
     $Device = $registered[0]
 }
+if ($Device -cnotin $devices -or $Device -cnotmatch '^[a-z][a-z0-9_]{0,30}$') { throw 'Device not configured' }
 $keyPath = Join-Path $state "$Device.dpapi"
 $urlPath = Join-Path $state 'url.txt'
 if (!(Test-Path -LiteralPath $keyPath -PathType Leaf) -or !(Test-Path -LiteralPath $urlPath -PathType Leaf)) {
@@ -38,7 +42,7 @@ if (!(Test-Path -LiteralPath $localConfig)) {
     }
 }
 
-if (!$ProxyUrl) {
+if (!$ProxyUrl -and !$Direct) {
     $settings = @()
     if ($agentTask) { $settings += $agentTask.Actions.Arguments }
     if (Test-Path -LiteralPath $legacyLauncher -PathType Leaf) {
@@ -75,6 +79,7 @@ foreach ($task in $previousTasks) {
 
 $agentArguments = '//B //NoLogo "{0}" -Device {1}' -f (Join-Path $agentDir 'background-agent.vbs'), $Device
 if ($ProxyUrl) { $agentArguments += ' -ProxyUrl "{0}"' -f $ProxyUrl }
+if ($Direct) { $agentArguments += ' -Direct' }
 $agentAction = New-ScheduledTaskAction -Execute (Join-Path $env:WINDIR 'System32/wscript.exe') `
     -Argument $agentArguments -WorkingDirectory $agentDir
 $consoleAction = New-ScheduledTaskAction -Execute $python `
@@ -109,6 +114,13 @@ try {
     Start-ScheduledTask -TaskName $consoleTaskName
     Start-ScheduledTask -TaskName $agentTaskName
 
+    if ($NoAutoStart -or $AutoStart) {
+        foreach ($name in $taskNames) {
+            $triggers = @((Get-ScheduledTask -TaskName $name).Triggers)
+            foreach ($trigger in $triggers) { $trigger.Enabled = !$NoAutoStart }
+            if ($triggers.Count) { Set-ScheduledTask -TaskName $name -Trigger $triggers | Out-Null }
+        }
+    }
     Wait-HubReady $Device $startedAt $consoleTaskName
     try { New-HubShortcut $PSScriptRoot } catch { Write-Warning $_.Exception.Message }
     Write-Output "Terminal Hub connected as $Device. Task backup: $backup"
@@ -120,7 +132,9 @@ try {
         Stop-HubInstance $current @($agentDir) $targetFiles[$index]
         $previous = $previousTasks[$index]
         if ($previous) {
-            Set-ScheduledTask -TaskName $name -Action $previous.Actions | Out-Null
+            $restore = @{TaskName=$name; Action=$previous.Actions}
+            if ($previous.Triggers) { $restore.Trigger=$previous.Triggers }
+            Set-ScheduledTask @restore | Out-Null
             if ($previous.State -eq 'Running') { Start-ScheduledTask -TaskName $name }
         } elseif ($current) {
             Unregister-ScheduledTask -TaskName $name -Confirm:$false

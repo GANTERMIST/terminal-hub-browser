@@ -17,6 +17,8 @@ if (
   throw new Error("Invalid agent configuration");
 }
 
+import project from "./project.json" with {type:"json"};
+const timing=project.timing;
 const diagnostics = new Set(policy.diagnostics);
 const headers = {
   Authorization: `Bearer ${token}`,
@@ -45,7 +47,7 @@ async function post(path, payload) {
     method: "POST",
     headers,
     body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(12_000),
+    signal: AbortSignal.timeout(timing.requestMs),
     redirect: "error",
   });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -70,7 +72,7 @@ async function execute({ id, tool, args }) {
 
   try {
     if (!client) {
-      client = new Client({ name: "terminal-hub-agent", version: "1.3.0" });
+      client = new Client({ name: "terminal-hub-agent", version: build });
       await client.connect(
         new StdioClientTransport({
           command: process.execPath,
@@ -153,5 +155,5 @@ while (true) {
     await heartbeat({device,online:false});
     connected = false;
   }
-  await events.wait(failures ? Math.min(30000,2500*2**Math.min(failures,4)) : 5000);
+  await events.wait(failures ? Math.min(timing.backoffMaxMs,timing.pollMs*2**Math.min(failures-1,12)) : timing.pollMs);
 }

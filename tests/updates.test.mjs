@@ -49,3 +49,9 @@ test("no download of the installed build",async t=>{
  const m=record(2,Buffer.from("ok"));
  assert.equal(await receive(dir,2,async()=>JSON.stringify(m),publicKey),"current");
 });
+test("a local development build ahead of the channel does not download older packages",async t=>{
+ const dir=await mkdtemp(join(tmpdir(),"hub-local-"));
+ t.after(()=>rm(dir,{recursive:true,force:true}));
+ const m=record(2,Buffer.from("ok"));
+ assert.equal(await receive(dir,3,async()=>JSON.stringify(m),publicKey),"current");
+});

@@ -1,3 +1,4 @@
+import integrity from "./integrity.json" with { type: "json" };
 import { policy, localAllowed, visible } from "../policy.mjs";
 import { spawn, execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -41,11 +42,8 @@ const safeEnv = restrictedEnvironment();
 const localHelper = fileURLToPath(new URL("desktop.py", import.meta.url));
 
 async function desktop(action, args, description) {
-  await verifyHash(localHelper, "fbe6136b260de031def592acccb04336798c4d31db4e928da5014e7218285d50");
-  await verifyHash(
-    fileURLToPath(new URL("consent_terminal.py", import.meta.url)),
-    "312963eb9e2862a74917303464d4cc61bd9267d541f3dd5d881ea426e367b701"
-  );
+  await verifyHash(localHelper, integrity["desktop.py"]);
+  await verifyHash(new URL("consent_terminal.py", import.meta.url), integrity["consent_terminal.py"]);
   const child = spawn("python.exe", [localHelper], { env: safeEnv, windowsHide: true, timeout: 35000 });
   let output = "";
   let errors = "";
@@ -84,7 +82,7 @@ async function using(transport, callback) {
 
 async function approveWorkspace(tool, preview) {
   const script = await readFile(new URL("./codex-consent.py", import.meta.url));
-  if (digest(script) !== "c54591c2c7b8ebcb9aba2cdbda72116101baa3d64f5593e31bd1c25737a0a6f5")
+  if (digest(script) !== integrity["codex-consent.py"])
     throw Error("Изменился модуль подтверждения рабочей папки.");
   const workspaceModule = await readFile(new URL("./codex-workspace.mjs", import.meta.url));
   const implementation = digest(workspaceModule);

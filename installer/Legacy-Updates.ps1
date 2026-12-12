@@ -13,6 +13,7 @@ $node=(Get-Command node.exe).Source
 New-Item $folder -ItemType Directory -Force | Out-Null
 $path=Join-Path $folder 'updates.mjs'
 $source=Join-Path (Split-Path $PSScriptRoot) 'agent\updates.mjs'
+Copy-Item (Join-Path (Split-Path $source) 'project.json') $folder -Force
 Copy-Item $source $path -Force
 $entry=Join-Path $folder 'legacy.mjs'
 @'

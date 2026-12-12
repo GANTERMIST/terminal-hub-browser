@@ -4,7 +4,8 @@ import WebSocket from "ws";
 import { policy } from "../policy.mjs";
 
 const base = join(process.env.LOCALAPPDATA || ".", "TerminalHub");
-export const build = "2.0-preview.2";
+import project from "./project.json" with { type: "json" };
+export const build = project.version+"."+project.build;
 export async function paused() {
   try { await stat(join(base,"pause.flag")); return true; }
   catch(e) { return e.code !== "ENOENT"; }

@@ -7,6 +7,7 @@ const cwd=fileURLToPath(new URL("../",import.meta.url));
 const git=(...args)=>execFileSync("git",args,{cwd,encoding:"utf8",maxBuffer:2**20});
 const ref=git("rev-parse","HEAD").trim();
 const read=path=>git("show",ref+":"+path);
+const project=JSON.parse(read("agent/project.json"));
 const html=read("docs/ARCHITECTURE.html");
 const rows=html.split("const files=[")[1].split("const link=")[0];
 const paths=[...rows.matchAll(/^\["([^"]+)"/gm)].map(x=>x[1]);
@@ -41,7 +42,7 @@ document.addEventListener("click",event=>{
  $("code").textContent=sources[i];
  $("code").scrollTop=0;
  $("copy").textContent="Копировать код";
- $("origin").href="https://github.com/GANTERMIST/terminal-hub-browser/blob/${ref}/"+path;
+ $("origin").href="https://github.com/${project.repository}/blob/${ref}/"+path;
  $("source").showModal();
 });
 $("copy").onclick=async()=>{

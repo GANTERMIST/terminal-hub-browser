@@ -87,7 +87,7 @@ try {
     $rev = (Get-FileHash -Algorithm SHA256 -LiteralPath $policyPath).Hash.Substring(0,12)
     $task = Get-ProjectTask $agentTask 'background-agent.vbs'
     $null = Get-ProjectTask $consoleTask 'consent_terminal.py'
-    if ($task.Actions.Arguments -notmatch '(?i)(?:^|\s)-Device\s+"?(ar|al13)"?(?:\s|$)') { throw 'Не удалось определить зарегистрированное устройство.' }
+    if ($task.Actions.Arguments -notmatch '(?i)(?:^|\s)-Device\s+"?([a-z][a-z0-9_]{0,30})"?(?:\s|$)') { throw 'Не удалось определить зарегистрированное устройство.' }
     $device = $Matches[1].ToLowerInvariant()
     $enabled = $device -cin $policy.devices
     if (-not $env:HTTPS_PROXY -and $task.Actions.Arguments -match '(?i)-ProxyUrl\s+"(https?://[a-z0-9.-]+:[0-9]+)"') {
@@ -117,7 +117,7 @@ try {
                 Start-Sleep -Seconds 2
                 $lines = Get-Content -LiteralPath $log -Tail 30 -ErrorAction SilentlyContinue
                 foreach ($line in $lines) {
-                    if ($line -match ("^(\S+) Connected " + $device + '$') -and [DateTimeOffset]::Parse($Matches[1]) -ge $started) { $connected = $true }
+                    if ($line -match ("^(\S+) Connected " + [regex]::Escape($device) + '(?:\s|$)') -and [DateTimeOffset]::Parse($Matches[1]) -ge $started) { $connected = $true }
                 }
                 $running = (Get-ScheduledTask -TaskName $consoleTask -TaskPath '\').State -eq 'Running' -and (Get-ScheduledTask -TaskName $agentTask -TaskPath '\').State -eq 'Running'
             } until (($connected -and $running) -or [DateTimeOffset]::UtcNow -gt $started.AddSeconds(90))

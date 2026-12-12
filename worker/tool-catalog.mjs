@@ -34,9 +34,10 @@ const descriptions = {
   list_local_mcp: "List locally allowed MCP tools",
   call_local_mcp: "Call an allowed local MCP tool; requires local approval",
 };
+import {choices} from "../devices.mjs";
 const dev = {
   type: "string",
-  enum: ["ar", "al13", "ol13", "local"],
+  enum: choices,
   description: "Select a laptop. Omit only when exactly one is online.",
 };
 const int = (min, max) => ({ type: "integer", minimum: min, maximum: max });

@@ -4,13 +4,12 @@ import { usagePage } from "./usage.mjs";
 import { policy, visible, toolAllowed } from "../policy.mjs";
 import { codexTools } from "./codex-tools.mjs";
 import { tools, validate } from "./tool-catalog.mjs";
-import { devices } from "../devices.mjs";
+import { devices, normalize, secretName } from "../devices.mjs";
 import { REQUEST_LIMIT } from "../admin-tools.mjs";
 export { TerminalHub } from "./queue.mjs";
 import { OAuthProvider } from "@cloudflare/workers-oauth-provider";
 const json = (x, status = 200) => Response.json(x, { status, headers: { "Cache-Control": "no-store" } });
-const normalize = (v) =>
-  ({ local: "ar", ol13: "al13" })[String(v ?? "").toLowerCase()] ?? String(v ?? "").toLowerCase();
+import project from "../agent/project.json" with { type: "json" };
 
 async function hash(s) {
   return Array.from(
@@ -19,7 +18,7 @@ async function hash(s) {
   ).join("");
 }
 async function valid(s, h) {
-  if (typeof s !== "string" || !/^[a-f0-9]{64}$/.test(s) || !h) return false;
+  if (typeof s !== "string" || !/^[a-f0-9]{64}$/.test(s) || typeof h !== "string" || !/^[a-f0-9]{64}$/.test(h)) return false;
   const x = await hash(s);
   let z = 0;
   for (let i = 0; i < 64; i++) z |= x.charCodeAt(i) ^ h.charCodeAt(i);
@@ -84,7 +83,7 @@ async function execute(env, name, args) {
       return { content: [{ type: "text", text: JSON.stringify(names) }] };
     }
     if (r) return r;
-    throw Error("Device did not return within 55 seconds; command not retried. Check job_status with job_id=" + id);
+    throw Error("Device did not return within " + project.timing.waitMs/1000 + " seconds; command not retried. Check job_status with job_id=" + id);
   } catch (e) {
     await h.cancel(id);
     throw e;
@@ -124,7 +123,7 @@ const mcpHandler = {
             ? body.params.protocolVersion
             : "2025-11-25",
           capabilities: { tools: {} },
-          serverInfo: { name: "Terminal Hub", version: "1.3.0" },
+          serverInfo: { name: "Terminal Hub", version: project.version+"."+project.build },
           instructions: "For long actions use job_submit then job_status. Do not retry a timed out action automatically.",
         };
         break;
@@ -158,8 +157,8 @@ const defaultHandler = {
       if (req.method !== (path.endsWith("events")?"GET":"POST")) return json({ error: "method" }, 405);
       const id = req.headers.get("x-device");
       if (
-        !["ar","al13"].includes(id) || !devices.includes(id) ||
-        !(await valid(bearer(req), id === "ar" ? env.AR_HASH : env.AL13_HASH))
+        !devices.includes(id) ||
+        !(await valid(bearer(req), env[secretName(id)]))
       )
         return json({ error: "unauthorized" }, 401);
       if (path.endsWith("events")) return hub(env).fetch(new Request(req.url,{headers:{"X-Device":id,Upgrade:req.headers.get("upgrade")||""}}));
@@ -209,7 +208,7 @@ const defaultHandler = {
             esc(d.redirectHost) +
             "</p><p>Access: " +
             esc(d.scope.join(", ")) +
-            '; control AR and AL13 using locally approved actions.</p><form method="post"><input type="hidden" name="handle" value="' +
+            '; control registered devices using locally approved actions.</p><form method="post"><input type="hidden" name="handle" value="' +
             esc(c.handle) +
             '"><label>Owner key <input name="owner" type="password" required autocomplete="off"></label><button name="decision" value="approve">Allow</button><button name="decision" value="deny" formnovalidate>Deny</button></form>',
           { headers: c.headers }
@@ -243,8 +242,8 @@ const defaultHandler = {
 };
 export default new OAuthProvider({
   resourceMetadata: {
-    resource: "https://terminal-hub.owerkilsowerkil.workers.dev/mcp",
-    authorization_servers: ["https://terminal-hub.owerkilsowerkil.workers.dev"],
+    resource: project.workerOrigin + "/mcp",
+    authorization_servers: [project.workerOrigin],
     resource_name: "Terminal Hub",
   },
   apiRoute: "/mcp",

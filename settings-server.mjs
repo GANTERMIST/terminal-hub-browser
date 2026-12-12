@@ -1,3 +1,4 @@
+import {deviceRegistry} from "./devices.mjs";
 import http from "node:http";
 import {randomBytes,createHash} from "node:crypto";
 import {readFileSync,writeFileSync,renameSync,rmSync,openSync,closeSync} from "node:fs";
@@ -42,6 +43,7 @@ const server = http.createServer(async (req,res) => {
         || !Object.values(value.localTools).every(strings) || typeof value.rememberWorkspace!=="boolean"
         || ![value.maxTextBytes,value.maxImageBytes,...(value.desktopAutoApproveMs===null?[]:[value.desktopAutoApproveMs])].every(n=>Number.isSafeInteger(n)&&n>=0))
       return send(400,"Проверьте типы настроек.");
+    try {deviceRegistry(value.devices);} catch {return send(400,"Проверьте имена и повторы устройств.");}
     const lock=policy+".editor-lock";
     let fd;
     try {fd=openSync(lock,"wx");} catch(error) {if(error.code==="EEXIST")return send(409,"Файл занят другим редактором.");throw error;}

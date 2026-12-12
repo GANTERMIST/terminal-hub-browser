@@ -10,7 +10,8 @@ import { attach } from "./actions.mjs";
 import { textResult } from "./runtime.mjs";
 
 const execute = promisify(execFile);
-const server = new McpServer({ name: "laptop-terminal", version: "1.3.0" });
+import project from "./project.json" with { type: "json" };
+const server = new McpServer({ name: "laptop-terminal", version: project.version+"."+project.build });
 const windows = process.env.SystemRoot;
 const shell = join(windows, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
 const git = join(process.env.ProgramFiles, "Git", "cmd", "git.exe");

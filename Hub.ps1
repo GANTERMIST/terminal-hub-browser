@@ -72,7 +72,7 @@ try {
     }
     $t
   }
-  if($tasks[0].Actions[0].Arguments -notmatch '(?i)-Device\s+"?(ar|al13)"?(?:\s|$)'){throw 'Не удалось определить устройство.'}
+  if($tasks[0].Actions[0].Arguments -notmatch '(?i)-Device\s+"?([a-z][a-z0-9_]{0,30})"?(?:\s|$)'){throw 'Не удалось определить устройство.'}
   $device=$Matches[1].ToLowerInvariant()
   if($Mode -eq 'Status'){
     foreach($i in 0,1){

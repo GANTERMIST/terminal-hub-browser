@@ -17,7 +17,7 @@ internal static class Program {
         if(args.Length==1 && args[0]=="--self-test") {
             using(var s=Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip"))
             using(var z=new ZipArchive(s,ZipArchiveMode.Read)) {
-                string[] required={"Hub.ps1","Install.ps1","agent/hub-agent.mjs","permissions.json","agent/consent_terminal.py","GUIDE.md","Manage.ps1","agent/updates.mjs","agent/monitor.mjs","agent/Tray.ps1","docs/ARCHITECTURE.html","dashboard.html"};
+                string[] required={"devices.txt","agent/project.json","agent/integrity.json","Hub.ps1","Install.ps1","agent/hub-agent.mjs","permissions.json","agent/consent_terminal.py","GUIDE.md","Manage.ps1","agent/updates.mjs","agent/monitor.mjs","agent/Tray.ps1","docs/ARCHITECTURE.html","dashboard.html"};
                 foreach(var f in required) if(z.GetEntry(f)==null && z.GetEntry(f.Replace('/','\\'))==null) return 2;
                 return 0;
             }
@@ -72,7 +72,16 @@ internal static class Program {
             AddLabel("Подключение к вашему зарегистрированному серверу. Локальные подтверждения обязательны.",10,false);
             AddField("Адрес сервера HTTPS (workers.dev)",url);
             try {url.Text=File.ReadAllText(Path.Combine(State,"url.txt")).Trim();}catch{}
-            device.DropDownStyle=ComboBoxStyle.DropDownList;device.Items.AddRange(new object[]{"ar","al13"});device.SelectedIndex=0; AddField("Зарегистрированное имя устройства",device);
+            device.DropDownStyle=ComboBoxStyle.DropDownList;using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip"))
+            using(var zip=new ZipArchive(stream,ZipArchiveMode.Read))
+            using(var reader=new StreamReader(zip.GetEntry("devices.txt").Open())){
+                string id;
+                while((id=reader.ReadLine())!=null) {
+                    if(!Regex.IsMatch(id,@"^[a-z][a-z0-9_]{0,30}$"))throw new InvalidDataException("Invalid device");
+                    device.Items.Add(id);
+                }
+            }
+            device.SelectedIndex=0; AddField("Зарегистрированное имя устройства",device);
             key.UseSystemPasswordChar=true;key.MaxLength=64;AddField("Ключ устройства (64 шестнадцатеричных символа)",key);
             reuse.Text="Использовать ранее сохранённый ключ DPAPI";reuse.AutoSize=true;panel.Controls.Add(reuse);reuse.CheckedChanged+=(s,e)=>key.Enabled=!reuse.Checked;
             route.DropDownStyle=ComboBoxStyle.DropDownList;route.Items.AddRange(new object[]{"Унаследовать текущий прокси","Прямое HTTP-подключение","Явный HTTP-прокси"});route.SelectedIndex=0;AddField("Сеть (не изменяет маршрутизацию VPN)",route);
@@ -111,7 +120,7 @@ internal static class Program {
                 string args="-Device "+dev;
                 if(route.SelectedIndex==1)args+=" -Direct";
                 if(route.SelectedIndex==2)args+=" -ProxyUrl "+Quote(px);
-                if(!startup.Checked)args+=" -NoAutoStart";
+                args+=startup.Checked?" -AutoStart":" -NoAutoStart";
                 status.Text="Установка агента; ожидается проверка связи и консоли подтверждения.";Refresh();
                 int code=RunPS(Path.Combine(dir,"Install.ps1"),args);
                 if(code!=0)throw new InvalidOperationException("Установщик завершился с кодом "+code+". Предыдущая регистрация восстанавливается.");

@@ -1,0 +1,25 @@
+{
+  "repository": "GANTERMIST/terminal-hub-browser",
+  "workerOrigin": "https://terminal-hub.owerkilsowerkil.workers.dev",
+  "version": "2.0.0-preview",
+  "build": 3,
+  "channel": "updates-windows",
+  "aliases": {
+    "local": "ar",
+    "ol13": "al13"
+  },
+  "signingKeyName": "TerminalHub-Update-Signing-v1",
+  "updateKey": {
+    "kty": "RSA",
+    "e": "AQAB",
+    "n": "p1IzSAgynS5oPgl1FSlKHh1pPzMR6R7ApufH2lyu4t9iSoKaPpH8l3O-CDRFOz5_iXRYs-_GwKx1bbzXMyW9GuQ0yV3PGoDLjydpqDqeCqdqlC6phM9XGmP3bLMsQp5hs9Uog4XCEoQByYHAq8P-xL9_fhFWXhkhRlhfoICjIheZ_J47EjdOa91WhIVVmoJXw1tXOrZ6FtzQh6U8nFyMZX-4gYWYqVpIBauF9Mt8sDVh9dzInH9W1K_e4S2jH--S1UK5aVU20H1MH9wLSRIvqvUlX2eNnFMlNLQgl4hQKP4lTdN_ZqQOL5gofqwuj0XxFxCkT4wocQsfYoRf3uIqBy9sghuCMJFK5VUoqgbbYzPcrKW26uPwBLfTF-KYzImoUQ-Xh4_gVy64xiK1o3ZVdFkOwdT-5adwIr6TYAa6bCW37apXJYklFN2itP04XV9mAnUalUS9K0wMmS2o5fBh6TAKTKm8Hb4N0laU9QX4R80b8AIPtLOj2JLnMjV616H1"
+  },
+  "timing": {
+    "pollMs": 5000,
+    "requestMs": 12000,
+    "backoffMaxMs": 30000,
+    "queuedMs": 15000,
+    "waitMs": 55000,
+    "offlineMs": 30000
+  }
+}

@@ -61,6 +61,7 @@ $timer.add_Tick({
       if($script:manual -or $check.status -eq 'downloaded'){
         $msg=switch($check.status){
           'current' {'Установлена актуальная сборка.'}
+          'disabled' {'Издатель ещё не настроил ключ подписи.'}
           'failed' {'Ошибка проверки. Рабочая версия сохранена.'}
           default {'Обновление проверено. Откройте папку обновлений для установки.'}
         }

@@ -9,10 +9,8 @@
 <footer class="foot"><span id="message" role="status" class="msg">Откройте файл проекта.</span><div><button id="undo" class="btn" disabled>Отменить правки</button><button id="save" class="btn primary" disabled>Сохранить</button></div></footer>
 <script>
 "use strict";
-const catalog={"diagnostics":["git_version","powershell_version","disk_free","system_status","cpu_info","memory_info","uptime","disk_usage","battery_status","running_apps","network_status","browser_status","display_info"],"actions":["take_screenshot","mouse_click","mouse_scroll","keyboard_text","keyboard_keys","list_local_mcp","call_local_mcp","open_url","youtube_search"],"devices":["ar","al13"],"hubTools":["list_devices"],"ownerCheck":["list_devices","git_version","powershell_version","disk_free","codex_tools"],"oauthRedirectHosts":["chatgpt.com","www.chatgpt.com","chat.openai.com"],"localTools":{"codex":["list_files","file_info","search_files","read_file","view_image","create_directory","write_file","apply_patch"],"browseros":["tabs","navigate","act","snapshot","read"],"terminal":["run_command"],"soundcraft":["list_commands"],"artcraft":["list_apps"],"stardew-codex":["status","read_chat","look","inspect","snapshot","move","walk_to","face","select_slot","interact","use_tool","menu_status","dialogue_next","choose","close_menu","fishing_status","fish_assist","send_chat","stop","bundle_open","bundle_donate"]},"blockedCommands":[],"desktopAutoApproveMs":100,"rememberWorkspace":true,"textFileExtensions":["txt","md","csv","json","yaml","yml","toml","log","xml","js","mjs","ts","py","rs","go","c","cpp","h","css","html"],"maxTextBytes":65536,"maxImageBytes":768000};
-catalog.actions.push("powershell_run", "process_start", "process_stop", "directory_list",
- "file_open", "file_read_chunk", "file_write_chunk", "file_commit", "file_close");
-catalog.hubTools.push("job_submit", "job_status", "job_cancel");
+const catalog={localTools:{}};
+const listFields=["devices","diagnostics","actions","hubTools","ownerCheck","oauthRedirectHosts","blockedCommands","textFileExtensions"];
 const sections=[
  ["devices","Устройства и хаб","Подключение ноутбуков и команды самого хаба."],
  ["actions","Действия агента","Управление рабочим столом, PowerShell, процессы и файловые операции."],
@@ -22,7 +20,7 @@ const sections=[
  ["owner","Авторизация","Проверка владельца и разрешённые адреса возврата OAuth."],
  ["json","Полный JSON","Все поля файла, включая новые источники MCP и дополнительные параметры."]
 ];
-const labels={ar:"Компьютер AR",al13:"Ноутбук AL13",git_version:"Версия Git",powershell_version:"Версия PowerShell",disk_free:"Свободное место",system_status:"Состояние системы",cpu_info:"Процессор",memory_info:"Оперативная память",uptime:"Время работы",disk_usage:"Накопители",battery_status:"Батарея",running_apps:"Открытые приложения",network_status:"Сеть",browser_status:"Браузеры",display_info:"Экран",take_screenshot:"Снимок экрана",mouse_click:"Щелчок мыши",mouse_scroll:"Прокрутка",keyboard_text:"Ввод текста",keyboard_keys:"Сочетания клавиш",list_local_mcp:"Список локальных инструментов",call_local_mcp:"Вызов локального инструмента",open_url:"Открытие ссылки",youtube_search:"Поиск на YouTube",list_devices:"Список устройств",codex_tools:"Список команд Codex",list_files:"Список файлов",file_info:"Сведения о файле",search_files:"Поиск файлов",read_file:"Чтение файла",view_image:"Просмотр изображения",create_directory:"Создание папки",write_file:"Запись файла",apply_patch:"Применение патча",run_command:"Запуск команды"};
+const labels={git_version:"Версия Git",powershell_version:"Версия PowerShell",disk_free:"Свободное место",system_status:"Состояние системы",cpu_info:"Процессор",memory_info:"Оперативная память",uptime:"Время работы",disk_usage:"Накопители",battery_status:"Батарея",running_apps:"Открытые приложения",network_status:"Сеть",browser_status:"Браузеры",display_info:"Экран",take_screenshot:"Снимок экрана",mouse_click:"Щелчок мыши",mouse_scroll:"Прокрутка",keyboard_text:"Ввод текста",keyboard_keys:"Сочетания клавиш",list_local_mcp:"Список локальных инструментов",call_local_mcp:"Вызов локального инструмента",open_url:"Открытие ссылки",youtube_search:"Поиск на YouTube",list_devices:"Список устройств",codex_tools:"Список команд Codex",list_files:"Список файлов",file_info:"Сведения о файле",search_files:"Поиск файлов",read_file:"Чтение файла",view_image:"Просмотр изображения",create_directory:"Создание папки",write_file:"Запись файла",apply_patch:"Применение патча",run_command:"Запуск команды"};
 Object.assign(labels, {
  powershell_run:"Выполнение PowerShell",process_start:"Запуск процесса",process_stop:"Остановка процесса",
  directory_list:"Просмотр папок на дисках",file_open:"Открытие передачи файла",file_read_chunk:"Чтение блока файла",
@@ -43,7 +41,7 @@ function validate(v){
  const fail=k=>{throw Error("Проверьте поле "+k+".")};
  if(!v || typeof v!=="object"||Array.isArray(v))fail("JSON");
  const list=(a,k)=>{if(!Array.isArray(a)||a.some(x=>typeof x!=="string"||!x.trim())||new Set(a).size!==a.length)fail(k)};
- for(const k of Object.keys(catalog).filter(k=>Array.isArray(catalog[k])))list(v[k],k);
+ for(const k of listFields)list(v[k],k);
  if(!v.localTools||typeof v.localTools!=="object"||Array.isArray(v.localTools))fail("localTools");
  for(const [k,a] of Object.entries(v.localTools)){if(!k.trim())fail("localTools");list(a,k)}
  if(typeof v.rememberWorkspace!=="boolean")fail("rememberWorkspace");
@@ -53,7 +51,7 @@ function validate(v){
 function rememberOptions(){for(const [k,v] of Object.entries(model)){if(Array.isArray(v))track(k,v)}for(const [k,v] of Object.entries(model.localTools))track("localTools."+k,v)}
 function track(k,vs){if(!extra.has(k))extra.set(k,new Set());for(const v of vs)extra.get(k).add(v)}
 async function request(method,body){const res=await fetch("/policy",{method,headers:{Authorization:"Bearer "+token,...(body?{"Content-Type":"application/json"}:{})},body:body?JSON.stringify(body):undefined});if(!res.ok)throw Error(await res.text());return res.json()}
-function load(value){model=validate(value);saved=structuredClone(model);raw=null;bad.clear();extra.clear();rememberOptions();render();buttons();say("Открыт permissions.json.")}
+function load(value){model=validate(value);for(const field of listFields)catalog[field]??=[...model[field]];saved=structuredClone(model);raw=null;bad.clear();extra.clear();rememberOptions();render();buttons();say("Открыт permissions.json.")}
 async function openPolicy(){
  if(changed()&&!confirm("Отменить несохранённые правки и перечитать файл?"))return;
  try{if(local){const data=await request("GET");load(data.policy);revision=data.rev;}
@@ -91,9 +89,9 @@ function render(){
  for(const [id,title]of sections){const b=btn(title,()=>go(id));b.className=id===section?"active":"";b.disabled=!model;if(id===section)b.setAttribute("aria-current","page");nav.append(b)}
  if(!model){$("#title").textContent="Редактор разрешений";$("#desc").textContent="Выберите permissions.json из папки Terminal Hub на рабочем столе.";content.append(btn("Выбрать permissions.json",openPolicy));return;}
  const [,title,desc]=sections.find(s=>s[0]===section);$("#title").textContent=title;$("#desc").textContent=desc;
- if(section==="devices"){list("devices","Зарегистрированные устройства");list("hubTools","Команды хаба");}
- if(section==="diagnostics")list("diagnostics","Системные сведения");
- if(section==="actions"){list("actions","Действия агента");const b=panel("Локальное подтверждение");const l=el("label","","formrow");l.append(el("span","Способ подтверждения"));const select=el("select","","field");for(const text of ["Вручную","Автоматически после задержки"])select.add(new Option(text));select.selectedIndex=model.desktopAutoApproveMs===null?0:1;select.onchange=()=>{model.desktopAutoApproveMs=select.selectedIndex===0?null:catalog.desktopAutoApproveMs;bad.delete("desktopAutoApproveMs");render();update()};l.append(select);b.append(l);if(model.desktopAutoApproveMs!==null)number(b,"Задержка, мс","desktopAutoApproveMs");}
+ if(section==="devices"){list("devices","Зарегистрированные устройства",true);list("hubTools","Команды хаба",true);}
+ if(section==="diagnostics")list("diagnostics","Системные сведения",true);
+ if(section==="actions"){list("actions","Действия агента",true);const b=panel("Локальное подтверждение");const l=el("label","","formrow");l.append(el("span","Способ подтверждения"));const select=el("select","","field");for(const text of ["Вручную","Автоматически после задержки"])select.add(new Option(text));select.selectedIndex=model.desktopAutoApproveMs===null?0:1;select.onchange=()=>{model.desktopAutoApproveMs=select.selectedIndex===0?null:catalog.desktopAutoApproveMs;bad.delete("desktopAutoApproveMs");render();update()};l.append(select);b.append(l);if(model.desktopAutoApproveMs!==null)number(b,"Задержка, мс","desktopAutoApproveMs");}
  if(section==="localTools"){for(const src of Object.keys(model.localTools))list("localTools",src,true,src);list("blockedCommands","Запрещённые команды PowerShell (точное совпадение)",true);const b=panel("Новый источник MCP"),form=el("form","","add"),input=el("input","","field");input.placeholder="Имя настроенного источника";input.setAttribute("aria-label",input.placeholder);form.append(input,el("button","Добавить источник","btn"));form.onsubmit=e=>{e.preventDefault();const k=input.value.trim();if(!k||Object.hasOwn(model.localTools,k))return;Object.defineProperty(model.localTools,k,{value:[],enumerable:true,writable:true,configurable:true});render();update()};b.append(form)}
  if(section==="files"){const box=panel("Рабочая папка");toggle(box,"Запоминать разрешение для папки","rememberWorkspace");number(box,"Предел чтения текста, байты","maxTextBytes");number(box,"Предел чтения изображений, байты","maxImageBytes");list("textFileExtensions","Расширения для записи и патчей",true)}
  if(section==="owner"){list("ownerCheck","Команды проверки владельца",true);list("oauthRedirectHosts","Домены возврата OAuth",true)}

@@ -30,9 +30,9 @@ test("transfer validates hash, closes both handles, never repeats a write",async
  assert.deepEqual(closed.sort(),["al13","ar"]);
 });
 test("approval modules match pinned digests",async()=>{
- const code=await readFile(new URL("../agent/actions.mjs",import.meta.url),"utf8");
+ const hashes=JSON.parse(await readFile(new URL("../agent/integrity.json",import.meta.url),"utf8"));
  for(const name of ["consent_terminal.py","desktop.py","codex-consent.py"]){
    const b=await readFile(new URL("../agent/"+name,import.meta.url));
-   assert.ok(code.includes(createHash("sha256").update(b).digest("hex")),name);
+   assert.equal(hashes[name],createHash("sha256").update(b).digest("hex"),name);
  }
 });

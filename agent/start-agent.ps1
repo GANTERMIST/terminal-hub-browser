@@ -1,12 +1,14 @@
 param(
-    [Parameter(Mandatory)][ValidateSet('ar', 'al13')][string]$Device,
-    [string]$ProxyUrl
+    [Parameter(Mandatory)][ValidatePattern('^[a-z][a-z0-9_]{0,30}$')][string]$Device,
+    [string]$ProxyUrl, [switch]$Direct
 )
 $ErrorActionPreference = 'Stop'
 $state = Join-Path $env:LOCALAPPDATA 'TerminalHub'
 $env:HUB_DEVICE = $Device
 $env:HUB_URL = (Get-Content -Raw -LiteralPath (Join-Path $state 'url.txt')).Trim()
-if ($ProxyUrl) {
+if ($Direct) {
+    Remove-Item Env:HTTP_PROXY,Env:HTTPS_PROXY,Env:ALL_PROXY,Env:NODE_USE_ENV_PROXY -ErrorAction SilentlyContinue
+} elseif ($ProxyUrl) {
     $env:NODE_USE_ENV_PROXY = '1'
     $env:HTTPS_PROXY = $ProxyUrl
     $env:HTTP_PROXY = $ProxyUrl

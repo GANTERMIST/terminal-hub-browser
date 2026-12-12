@@ -3,7 +3,8 @@ import { DurableObject } from "cloudflare:workers";
 import { devices } from "../devices.mjs";
 import { ADMIN_PROTOCOL, adminTools } from "../admin-tools.mjs";
 
-const QUEUE_TTL = 15_000;
+import project from "../agent/project.json" with {type:"json"};
+const QUEUE_TTL = project.timing.queuedMs;
 const EXECUTION_TTL = 2 * 60 * 60_000;
 const RESULT_TTL = 24 * 60 * 60_000;
 const FILE_CHUNK_TTL = 10 * 60_000;
@@ -58,7 +59,7 @@ export class TerminalHub extends DurableObject {
       const r = this.seen.get(id) ?? rows.find((x) => x.id === id);
       return {
         device: id,
-        online: !!r && Date.now() - r.last_seen < 30000,
+        online: !!r && Date.now() - r.last_seen < project.timing.offlineMs,
         busy: !!r?.busy, build:r?.build ?? null, paused:!!r?.paused, notifications:!!this.ctx.getWebSockets?.(id).length,
         last_seen: r ? new Date(r.last_seen).toISOString() : null,
       };
@@ -76,7 +77,7 @@ export class TerminalHub extends DurableObject {
       const prev = this.seen.get(id);
       const state = busy ? 1 : 0;
       const write = !prev || prev.busy !== state || now - prev.persisted >= 20000;
-      this.seen.set(id, { id, last_seen: now, busy: state, admin, build: ["2.0-preview.1","2.0-preview.2"].includes(info.build)?info.build:null, paused:info.paused===true, persisted: write ? now : prev.persisted });
+      this.seen.set(id, { id, last_seen: now, busy: state, admin, build: typeof info.build==="string" && /^[0-9][a-zA-Z0-9.-]{0,47}$/.test(info.build)?info.build:null, paused:info.paused===true, persisted: write ? now : prev.persisted });
       if (write)
         this.sql.exec(
           "INSERT INTO devices VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET last_seen=excluded.last_seen,busy=excluded.busy",
@@ -131,7 +132,7 @@ export class TerminalHub extends DurableObject {
     const list = await this.list();
     if (!target) {
       const online = list.filter((x) => x.online);
-      if (online.length !== 1) throw Error("Select ar or al13 explicitly");
+      if (online.length !== 1) throw Error("Select one online device explicitly");
       target = online[0].device;
     }
     if (list.some(x=>x.device===target && x.paused)) throw Error("Agent paused");
@@ -179,7 +180,7 @@ export class TerminalHub extends DurableObject {
       const timer = setTimeout(() => {
         this.waiters.delete(id);
         resolve(null);
-      }, 55000);
+      }, project.timing.waitMs);
       this.waiters.set(id, () => {
         clearTimeout(timer);
         this.waiters.delete(id);
