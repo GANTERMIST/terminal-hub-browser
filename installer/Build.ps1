@@ -9,7 +9,7 @@ try {
   $rootFiles = @('Hub.ps1','Install.ps1','policy.mjs','devices.mjs','admin-tools.mjs','README.md','settings-server.mjs','permissions.html','dashboard.html','open-settings.vbs')
   foreach($f in $rootFiles){Copy-Item -LiteralPath "$src\$f" -Destination "$stage\$f"}
   New-Item "$stage\docs" -ItemType Directory | Out-Null
-  Copy-Item "$src\docs\ARCHITECTURE.html" "$stage\docs"
+  Copy-Item "$src\docs\TerminalHub.html" "$stage\docs\ARCHITECTURE.html"
   $agentFiles = @('project.json','integrity.json','updates.mjs','monitor.mjs','windows-tools.mjs','Tray.ps1','actions.mjs','admin.mjs','background-agent.vbs','codex-consent.py','codex-workspace.mjs','configured-mcp.py','consent_terminal.py','desktop.py','diagnostics.mjs','hub-agent.mjs','LICENSE','NOTICE','package-lock.json','package.json','powershell-job.py','runtime.mjs','server.mjs','smoke-test.mjs','start-agent.ps1','terminal-commands.mjs','verify-codex-workspace.mjs')
   foreach($f in $agentFiles){Copy-Item -LiteralPath "$src\agent\$f" -Destination "$stage\agent\$f"}
   # Do not package the host's credentials, configuration, worker, node_modules, logs or workspace.
