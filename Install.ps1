@@ -1,6 +1,7 @@
 ﻿param(
     [ValidatePattern('^[a-z][a-z0-9_]{0,30}$')][string]$Device,
     [ValidatePattern('^https?://[a-zA-Z0-9.\-]+:[0-9]{1,5}$')][string]$ProxyUrl,
+    [string]$PythonPath,
     [switch]$SkipDependencies, [switch]$Direct, [switch]$NoAutoStart, [switch]$AutoStart
 )
 $ErrorActionPreference = 'Stop'
@@ -53,13 +54,17 @@ if (!$ProxyUrl -and !$Direct) {
 }
 
 $node = (Get-Command node.exe -ErrorAction Stop).Source
-$python = if ($consoleTask -and $consoleTask.Actions.Count -eq 1 -and
+$python = if ($PythonPath) {
+    (Get-Item -LiteralPath $PythonPath -ErrorAction Stop).FullName
+} elseif ($consoleTask -and $consoleTask.Actions.Count -eq 1 -and
     $consoleTask.Actions[0].Execute -match '(?i)(?:^|\\)python(?:3(?:\.\d+)?)?\.exe$') {
     $consoleTask.Actions[0].Execute
 } else {
     (Get-Command python.exe -ErrorAction Stop).Source
 }
-& $python -c 'import sys; assert sys.version_info >= (3, 11)'
+if (!$PythonPath -and (Split-Path $python -Leaf) -ne 'python.exe') { $python = Join-Path (Split-Path $python) 'python.exe' }
+if ((Split-Path $python -Leaf) -ne 'python.exe') { throw 'Select python.exe for both the console and the agent.' }
+& $python -c 'import sys; sys.exit(sys.version_info < (3, 11))'
 if ($LASTEXITCODE) { throw 'Python 3.11 or later is required.' }
 if (!$SkipDependencies) {
     & npm.cmd ci --prefix $agentDir --ignore-scripts --no-audit --no-fund
@@ -78,6 +83,7 @@ foreach ($task in $previousTasks) {
 }
 
 $agentArguments = '//B //NoLogo "{0}" -Device {1}' -f (Join-Path $agentDir 'background-agent.vbs'), $Device
+$agentArguments += ' -PythonPath "{0}"' -f $python
 if ($ProxyUrl) { $agentArguments += ' -ProxyUrl "{0}"' -f $ProxyUrl }
 if ($Direct) { $agentArguments += ' -Direct' }
 $agentAction = New-ScheduledTaskAction -Execute (Join-Path $env:WINDIR 'System32/wscript.exe') `
@@ -98,7 +104,7 @@ try {
     for ($index = 0; $index -lt $taskNames.Count; $index++) {
         $name = $taskNames[$index]
         $previous = $previousTasks[$index]
-        Stop-HubInstance $previous @($previous.Actions.WorkingDirectory) $targetFiles[$index]
+        Stop-HubInstance $previous @($previous.Actions.WorkingDirectory, $consoleTask.Actions.WorkingDirectory) $targetFiles[$index]
         $changed += $index
         if ($previous) {
             Set-ScheduledTask -TaskName $name -Action $actions[$index] | Out-Null

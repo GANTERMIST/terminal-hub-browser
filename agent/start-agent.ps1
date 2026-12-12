@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory)][ValidatePattern('^[a-z][a-z0-9_]{0,30}$')][string]$Device,
-    [string]$ProxyUrl, [switch]$Direct
+    [string]$PythonPath, [string]$ProxyUrl, [switch]$Direct
 )
 $ErrorActionPreference = 'Stop'
 $state = Join-Path $env:LOCALAPPDATA 'TerminalHub'
@@ -14,6 +14,9 @@ if ($Direct) {
     $env:HTTP_PROXY = $ProxyUrl
 }
 $node = (Get-Command node.exe -ErrorAction Stop).Source
+if ($PythonPath) {
+    $env:Path = (Split-Path -Parent $PythonPath) + ';' + $env:Path
+}
 $log = Join-Path $state 'agent.log'
 Add-Type -AssemblyName System.Security
 $key = [Security.Cryptography.ProtectedData]::Unprotect(

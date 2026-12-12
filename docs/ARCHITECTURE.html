@@ -75,6 +75,7 @@ cd worker
 npx wrangler deploy --dry-run
 cd ..
 powershell -NoProfile -File installer/Build.ps1</pre>
+<p>Windows / Python 3.11+ &middot; <code>.\Install.ps1 -Device &lt;device&gt; -PythonPath "C:\Python311\python.exe"</code> &middot; PATH: Terminal Hub only.</p>
 <p>Проверьте SHA-256 установщика и сохраните предыдущую сборку. Установщик по умолчанию ограничивает набор инструментов. Для существующей регистрации используйте Install.ps1 с параметром -Device ar или -Device al13. Сначала проверьте одно устройство. Перед заменой остановите приём заданий и дождитесь завершения активного запроса.</p>
 <p>Для отката верните предыдущий каталог и его permissions.json, установите зависимости по прежнему lock-файлу и заново выполните Install.ps1. Версию Worker откатывайте отдельно. Не удаляйте базу для смены клиентской версии.</p></section>
 <footer>Terminal Hub · Автономный справочник · <a href="#flow">К началу ↑</a></footer>
