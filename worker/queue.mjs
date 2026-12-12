@@ -76,7 +76,7 @@ export class TerminalHub extends DurableObject {
       const prev = this.seen.get(id);
       const state = busy ? 1 : 0;
       const write = !prev || prev.busy !== state || now - prev.persisted >= 20000;
-      this.seen.set(id, { id, last_seen: now, busy: state, admin, build: info.build==="2.0-preview.1"?info.build:null, paused:info.paused===true, persisted: write ? now : prev.persisted });
+      this.seen.set(id, { id, last_seen: now, busy: state, admin, build: ["2.0-preview.1","2.0-preview.2"].includes(info.build)?info.build:null, paused:info.paused===true, persisted: write ? now : prev.persisted });
       if (write)
         this.sql.exec(
           "INSERT INTO devices VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET last_seen=excluded.last_seen,busy=excluded.busy",

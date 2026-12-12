@@ -29,17 +29,43 @@ $toggle=Add-ItemAction 'Пауза' {
 [void](Add-ItemAction 'Переподключить уведомления' {New-Item "$base\reconnect.flag" -Force -ItemType File | Out-Null})
 [void](Add-ItemAction 'Панель и история' {Start-Process node.exe -ArgumentList ('"'+$root+'\settings-server.mjs" --dashboard') -WindowStyle Hidden})
 [void](Add-ItemAction 'Как всё работает' {Start-Process "$root\docs\ARCHITECTURE.html"})
-[void](Add-ItemAction 'Проверить обновления' {
-  try {
-    $release=Invoke-RestMethod 'https://api.github.com/repos/GANTERMIST/terminal-hub-browser/releases/latest' -TimeoutSec 8
-    $answer=[Windows.Forms.MessageBox]::Show("Текущая версия 2.0-preview.1. Последний релиз $($release.tag_name). Открыть GitHub?",'Terminal Hub','YesNo')
-    if($answer -eq 'Yes'){Start-Process 'https://github.com/GANTERMIST/terminal-hub-browser/releases/latest'}
-  }catch{[void][Windows.Forms.MessageBox]::Show('Нет доступного релиза или GitHub недоступен.')}
-})
+$updates=Join-Path $base Updates
+$off=Join-Path $updates 'disabled.flag'
+$script:nextCheck=[DateTime]::MinValue
+$script:checkTime=0
+$script:manual=$false
+function Start-UpdateCheck {
+  $script:nextCheck=(Get-Date).AddHours(6)
+  Start-Process node.exe -ArgumentList ('"'+$PSScriptRoot+'\updates.mjs"') -WindowStyle Hidden
+}
+$auto=Add-ItemAction 'Автоматически получать обновления' {
+  if(Test-Path $off){Remove-Item $off;$script:nextCheck=[DateTime]::MinValue}
+  else{New-Item $updates -ItemType Directory -Force | Out-Null;New-Item $off -ItemType File -Force | Out-Null}
+  $auto.Checked=!(Test-Path $off)
+}
+$auto.Checked=!(Test-Path $off)
+[void](Add-ItemAction 'Проверить обновления' {$script:manual=$true;Start-UpdateCheck})
+[void](Add-ItemAction 'Папка обновлений' {New-Item $updates -ItemType Directory -Force | Out-Null;Start-Process explorer.exe -ArgumentList ('"'+$updates+'"')})
 [void](Add-ItemAction 'Закрыть значок' {[Windows.Forms.Application]::ExitThread()})
 $timer=New-Object Windows.Forms.Timer
 $timer.Interval=2000
 $timer.add_Tick({
+  if($auto.Checked -and (Get-Date) -ge $script:nextCheck){Start-UpdateCheck}
+  try{
+    $check=Get-Content "$updates\check.json" -Raw | ConvertFrom-Json
+    if($check.at -gt $script:checkTime){
+      $script:checkTime=$check.at
+      if($script:manual -or $check.status -eq 'downloaded'){
+        $msg=switch($check.status){
+          'current' {'Установлена актуальная сборка.'}
+          'failed' {'Ошибка проверки. Рабочая версия сохранена.'}
+          default {'Обновление проверено. Откройте папку обновлений для установки.'}
+        }
+        $icon.ShowBalloonTip(7000,'Terminal Hub',$msg,[Windows.Forms.ToolTipIcon]::Info)
+        $script:manual=$false
+      }
+    }
+  }catch{}
   $paused=Test-Path $pause
   $toggle.Text=if($paused){'Возобновить'}else{'Пауза'}
   try{

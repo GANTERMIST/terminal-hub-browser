@@ -1,0 +1,18 @@
+param([Parameter(Mandatory)][ValidateRange(1,2147483647)][int]$Build)
+$ErrorActionPreference='Stop'
+$root=Split-Path $PSScriptRoot
+$commit=(git -C $root rev-parse HEAD).Trim()
+if($commit -notmatch '^[a-f0-9]{40}$'){throw 'Invalid revision'}
+$exe=Join-Path $PSScriptRoot 'TerminalHubSetup.exe'
+$blob=git -C $root rev-parse HEAD:installer/TerminalHubSetup.exe
+if(!$blob -or (git -C $root hash-object $exe) -ne $blob){throw 'Commit the tested installer first'}
+$sha=(Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+$size=(Get-Item $exe).Length
+$message=@('TerminalHub-Windows-v1',$Build,$commit,$sha,$size) -join [char]10
+$key=[Security.Cryptography.CngKey]::Open('TerminalHub-Update-Signing-v1')
+$rsa=[Security.Cryptography.RSACng]::new($key)
+try{
+ $sig=$rsa.SignData([Text.Encoding]::UTF8.GetBytes($message),[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pkcs1)
+ $record=@{build=$Build;commit=$commit;sha256=$sha;size=$size;signature=[Convert]::ToBase64String($sig)}
+ [IO.File]::WriteAllText((Join-Path $root '.git/windows.json'),($record|ConvertTo-Json -Compress),[Text.UTF8Encoding]::new($false))
+}finally{$rsa.Dispose();$key.Dispose()}
