@@ -26,6 +26,9 @@ $toggle=Add-ItemAction 'Пауза' {
   $w=New-Object -ComObject WScript.Shell
   if(!$w.AppActivate('Terminal Hub - local confirmations')){[Windows.Forms.MessageBox]::Show('Откройте консоль Terminal Hub. Для доступа нажмите 2 и Enter.') }
 })
+[void](Add-ItemAction 'Перезапустить Terminal Hub' {
+  Start-Process powershell.exe -ArgumentList ('-NoProfile -File "'+$root+'\Hub.ps1" -Mode Launch')
+})
 [void](Add-ItemAction 'Переподключить уведомления' {New-Item "$base\reconnect.flag" -Force -ItemType File | Out-Null})
 [void](Add-ItemAction 'Панель и история' {Start-Process node.exe -ArgumentList ('"'+$root+'\settings-server.mjs" --dashboard') -WindowStyle Hidden})
 [void](Add-ItemAction 'Как всё работает' {Start-Process "$root\docs\ARCHITECTURE.html"})

@@ -8,19 +8,15 @@ while($true) {
   Write-Host ''
   Write-Host 'Terminal Hub | local management'
   foreach($name in $names){$t=Get-OwnedTask $name;if($t){Write-Host "$name : $($t.State)"}else{Write-Host "$name : not owned by this installation"}}
-  Write-Host '1 Start    2 Stop    3 Autostart on    4 Autostart off'
+  Write-Host '1 Start    2 Stop    3 Autostart on    4 Autostart off   8 Restart'
   Write-Host '5 Open log 6 Uninstall tasks (keep credentials)  7 Open settings file'
   Write-Host '0 Exit'
   $v=Read-Host 'Select'
   try {
     switch($v) {
-      '1' {
-        $c=Get-OwnedTask $names[1];$a=Get-OwnedTask $names[0]
-        if(!$c -or !$a){throw 'Both tasks must belong to this installation.'}
-        Start-ScheduledTask -InputObject $c
-        Start-ScheduledTask -InputObject $a
-      }
-      '2' {foreach($n in $names){$t=Get-OwnedTask $n;if($t){Stop-ScheduledTask -InputObject $t}}}
+      '1' { & "$PSScriptRoot\Hub.ps1" -Mode Start }
+      '2' { & "$PSScriptRoot\Hub.ps1" -Mode Stop }
+      '8' { & "$PSScriptRoot\Hub.ps1" -Mode Restart }
       {$_ -in @('3','4')} {foreach($n in $names){$t=Get-OwnedTask $n;if($t){$tr=@($t.Triggers);foreach($i in $tr){$i.Enabled=($v -eq '3')};if($tr.Count){Set-ScheduledTask -TaskName $n -Trigger $tr|Out-Null}}}}
       '5' {notepad.exe (Join-Path $env:LOCALAPPDATA 'TerminalHub\agent.log')}
       '6' {if((Read-Host 'Remove this installation tasks? Type YES') -ceq 'YES'){

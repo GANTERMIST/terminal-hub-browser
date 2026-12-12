@@ -84,20 +84,7 @@ $taskNames = @($agentTaskName, $consoleTaskName)
 $account = [Security.Principal.WindowsIdentity]::GetCurrent().Name
 $targetFiles = @('hub-agent.mjs', 'consent_terminal.py')
 
-function Stop-HubInstance($Task, [string[]]$Directories, [string]$File) {
-    if ($Task -and $Task.State -eq 'Running') { Stop-ScheduledTask -InputObject $Task }
-    foreach ($folder in ($Directories | Where-Object { $_ } | Select-Object -Unique)) {
-        $scriptPath = Join-Path $folder $File
-        $argument = '(?:^|\s)"?' + [regex]::Escape($scriptPath) + '"?(?:\s|$)'
-        $processes = Get-CimInstance Win32_Process -Filter "Name='node.exe' OR Name LIKE 'python%.exe'"
-        foreach ($process in $processes | Where-Object CommandLine -Match $argument) {
-            $owner = Invoke-CimMethod -InputObject $process -MethodName GetOwner -ErrorAction SilentlyContinue
-            if ($owner -and ("{0}\{1}" -f $owner.Domain, $owner.User) -eq $account) {
-                Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue
-            }
-        }
-    }
-}
+. (Join-Path $PSScriptRoot 'Hub.ps1') -Mode Library
 
 $changed = @()
 $startedAt = [DateTimeOffset]::UtcNow
@@ -122,19 +109,8 @@ try {
     Start-ScheduledTask -TaskName $consoleTaskName
     Start-ScheduledTask -TaskName $agentTaskName
 
-    $log = Join-Path $state 'agent.log'
-    do {
-        Start-Sleep -Seconds 2
-        $connected = Get-Content -LiteralPath $log -Tail 25 -ErrorAction SilentlyContinue | Where-Object {
-            if ($_ -match ('^(\S+) Connected ' + $Device + '$')) {
-                [DateTimeOffset]::Parse($Matches[1]) -ge $startedAt
-            }
-        } | Select-Object -Last 1
-        $consoleState = (Get-ScheduledTask -TaskName $consoleTaskName).State
-    } until (($connected -and $consoleState -eq 'Running') -or [DateTimeOffset]::UtcNow -gt $startedAt.AddSeconds(42))
-    if (!$connected -or $consoleState -ne 'Running') {
-        throw "Startup failed: hub connected=$([bool]$connected); console task=$consoleState."
-    }
+    Wait-HubReady $Device $startedAt $consoleTaskName
+    try { New-HubShortcut $PSScriptRoot } catch { Write-Warning $_.Exception.Message }
     Write-Output "Terminal Hub connected as $Device. Task backup: $backup"
 } catch {
     $installationError = $_

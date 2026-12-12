@@ -8,6 +8,7 @@
 <h1>Как проходит команда</h1><p>Проследите запрос от ChatGPT до ноутбука. Выберите пример, откройте нужный этап и перейдите прямо к исходникам. Примеры работают без сети и ничего не запускают.</p></main></header>
 <nav><a href="#flow">Путь команды</a><a href="#map">Карта файлов</a><a href="#edit">Как изменить</a><a href="#errors">Ошибки</a><a href="#data">Данные</a><a href="#install">Сборка</a></nav>
 <main>
+<details open><summary>Как запустить или перезапустить Terminal Hub</summary><p>Откройте ярлык «Terminal Hub - Запуск и перезапуск». Hub.ps1 проверяет задачи Windows и незавершённые задания, останавливает старые процессы этой установки, запускает консоль и агент. Дождитесь сообщения о подключении. Консоль оставьте открытой. После перезапуска действует осторожный режим.</p><p>Для проверки процессов без перезапуска выполните <code>./Hub.ps1 -Mode Status</code> из папки установки. Если нет связи, проверьте журнал agent.log. Чтобы вернуть ярлык, используйте <code>./Hub.ps1 -Mode Shortcut</code>.</p></details>
 <h2 id="flow">01 / Выполнение</h2>
 <label for="case">Какой запрос разобрать?</label><select id="case"><option>Сколько работает AL13?</option><option>PowerShell на AR</option><option>Чтение файла Codex</option><option>Задание при обрыве связи</option></select>
 <div id="steps"></div><section id="focus" aria-live="polite"></section>
@@ -107,6 +108,7 @@ const files=[
 ["tests/preview.test.mjs","Проверки","Тесты журналов, хешей и передачи файлов."],
 ["agent/updates.mjs","Обновления","Проверка подписи RSA, номера сборки и SHA-256 перед сохранением EXE."],
 ["installer/Sign-Update.ps1","Выпуск","Подпись манифеста на машине издателя, без выгрузки закрытого ключа."],
+["Hub.ps1","Запуск","Запуск, остановка, перезапуск, проверка связи и создание ярлыка."],
 ["worker/package.json","Зависимости","OAuth и Wrangler. Облачная часть собирается отдельно."]];
 const link=i=>'<a href="../'+files[i][0]+'">'+files[i][0]+'</a>';
 function search(){const v=$("q").value.toLowerCase().trim();$("files").textContent="";let n=0;files.forEach(([p,t,d],i)=>{if(!files[i].join(" ").toLowerCase().includes(v))return;n++;$("files").insertAdjacentHTML("beforeend","<article><b>"+t+"</b><br>"+link(i)+"<p>"+d+"</p></article>")});$("count").textContent="Найдено "+n+" из "+files.length}
