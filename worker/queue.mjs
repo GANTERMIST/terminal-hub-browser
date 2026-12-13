@@ -5,6 +5,8 @@ import { ADMIN_PROTOCOL, adminTools } from "../admin-tools.mjs";
 
 import project from "../agent/project.json" with {type:"json"};
 const QUEUE_TTL = project.timing.queuedMs;
+const IDLE_PROOF_MS = Math.max(10000, 2 * project.timing.pollMs);
+const SESSION_ID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const EXECUTION_TTL = 2 * 60 * 60_000;
 const RESULT_TTL = 24 * 60 * 60_000;
 const FILE_CHUNK_TTL = 10 * 60_000;
@@ -77,7 +79,12 @@ export class TerminalHub extends DurableObject {
       const prev = this.seen.get(id);
       const state = busy ? 1 : 0;
       const write = !prev || prev.busy !== state || now - prev.persisted >= 20000;
-      this.seen.set(id, { id, last_seen: now, busy: state, admin, build: typeof info.build==="string" && /^[0-9][a-zA-Z0-9.-]{0,47}$/.test(info.build)?info.build:null, paused:info.paused===true, persisted: write ? now : prev.persisted });
+      // A new agent explicitly reports its process session and current job. Two idle observations
+      // from that session allow recovery of a claim whose result was lost. Never replay it.
+      const idleSession = !busy && typeof info.jobSession === "string" && SESSION_ID.test(info.jobSession) && info.activeJobId === null ? info.jobSession : null;
+      const idleSince = idleSession ? (prev?.idleSession === idleSession && prev.idleSince != null ? prev.idleSince : now) : null;
+      const idleChecked = idleSince != null && idleSession === prev?.idleSession && idleSince === prev?.idleSince && prev?.idleChecked === true;
+      this.seen.set(id, { id, last_seen: now, busy: state, admin, idleSession, idleSince, idleChecked, build: typeof info.build==="string" && /^[0-9][a-zA-Z0-9.-]{0,47}$/.test(info.build)?info.build:null, paused:info.paused===true, persisted: write ? now : prev.persisted });
       if (write)
         this.sql.exec(
           "INSERT INTO devices VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET last_seen=excluded.last_seen,busy=excluded.busy",
@@ -85,6 +92,12 @@ export class TerminalHub extends DurableObject {
           now,
           state
         );
+      if (!idleChecked && idleSince != null && now - idleSince >= IDLE_PROOF_MS) {
+        this.seen.get(id).idleChecked = true;
+        this.sql.exec("UPDATE jobs SET state='uncertain' WHERE device=? AND state='claimed' AND created<=?", id, now - IDLE_PROOF_MS);
+        const preview = this.previews.get(id);
+        if (preview && !Array.from(this.sql.exec("SELECT id FROM jobs WHERE id=? AND state='claimed'", preview.id)).length) this.previews.delete(id);
+      }
       if (busy || info.paused===true) return null;
       const j = Array.from(
         this.sql.exec(
@@ -94,6 +107,9 @@ export class TerminalHub extends DurableObject {
         )
       )[0];
       if (!j) return null;
+      // A poll that hands out work cannot serve as an idle confirmation for that work.
+      this.seen.get(id).idleSince = null;
+      this.seen.get(id).idleChecked = false;
       if (Object.hasOwn(adminTools, j.tool)) {
         if (admin !== ADMIN_PROTOCOL) return null;
         this.sql.exec("UPDATE jobs SET state='claimed',args='{}' WHERE id=?", j.id);
@@ -113,14 +129,14 @@ export class TerminalHub extends DurableObject {
     const ok = this.ctx.storage.transactionSync(() => {
       const j = Array.from(
         this.sql.exec(
-          "SELECT id,state FROM jobs WHERE id=? AND device=? AND state IN ('claimed','done') AND created>?",
+          "SELECT id,state FROM jobs WHERE id=? AND device=? AND state IN ('claimed','uncertain','done') AND created>?",
           jobId,
           id,
           Date.now() - EXECUTION_TTL
         )
       )[0];
       if (!j) return false;
-      if (j.state === "claimed")
+      if (j.state === "claimed" || j.state === "uncertain")
         this.sql.exec("UPDATE jobs SET state='done',result=? WHERE id=?", JSON.stringify(result), jobId);
       return true;
     });

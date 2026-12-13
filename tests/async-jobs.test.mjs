@@ -35,3 +35,50 @@ test('pause blocks new work, websocket only signals, preview stays isolated',asy
   await h.finish("ar",id,result);
   assert.deepEqual(h.output(id),{state:"succeeded",preview:null,result});
 });
+
+test("restarted idle session releases lost claim without replay, and accepts a late result", async()=>{
+  const {h}=setup();
+  const originalNow=Date.now;
+  let now=originalNow();
+  Date.now=()=>now;
+  try {
+    const session="00000000-0000-4000-8000-000000000001";
+    const other="00000000-0000-4000-8000-000000000002";
+    const idle={jobSession:session,activeJobId:null};
+    const busy={jobSession:session,activeJobId:"00000000-0000-4000-8000-000000000003"};
+    await h.poll("ar",false);
+    const id=await h.queue("ar","git_version",{});
+    assert.equal((await h.poll("ar",false)).id,id);
+    now+=30000;
+    await h.poll("ar",false,1,idle);
+    assert.equal(h.status(id).state,"claimed");
+    now+=11000;
+    await h.poll("ar",true,1,busy);
+    assert.equal(h.status(id).state,"claimed");
+    await h.poll("ar",false,1,idle);
+    now+=11000;
+    await h.poll("ar",false,1,{jobSession:other,activeJobId:null});
+    assert.equal(h.status(id).state,"claimed");
+    now+=11000;
+    await h.poll("ar",false,1,{jobSession:other,activeJobId:null});
+    assert.equal(h.status(id).state,"uncertain");
+    const next=await h.queue("ar","git_version",{});
+    assert.notEqual(next,id);
+    assert.equal((await h.poll("ar",false,1,{jobSession:other,activeJobId:null})).id,next);
+    assert.equal(h.status(next).state,"claimed");
+    assert.equal(await h.finish("ar",id,result),true);
+    assert.equal(h.status(id).state,"succeeded");
+    assert.equal(h.status(next).state,"claimed");
+  } finally {Date.now=originalNow;}
+});
+test("legacy or invalid idle reports cannot release claims",async()=>{
+  const {h,db}=setup();
+  await h.poll("ar",false);
+  const id=await h.queue("ar","git_version",{});
+  await h.poll("ar",false);
+  db.prepare("UPDATE jobs SET created=? WHERE id=?").run(Date.now()-60000,id);
+  await h.poll("ar",false,1,{jobSession:"invalid",activeJobId:null});
+  await h.poll("ar",false,1,{jobSession:"00000000-0000-4000-8000-000000000001",activeJobId:id});
+  await h.poll("ar",false);
+  assert.equal(h.status(id).state,"claimed");
+});

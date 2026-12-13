@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { ADMIN_PROTOCOL } from "../admin-tools.mjs";
 import { build, heartbeat, paused } from "./monitor.mjs";
 
@@ -16,13 +17,14 @@ export async function pollForever({
   readPause = paused,
   publish = heartbeat,
 }) {
-  let activeJob;
+  let activeJob, activeJobId = null;
+  const jobSession = randomUUID();
   let connected = false;
   let failures = 0;
   console.log(new Date().toISOString(), "Starting", device, "logging=v3");
   while (true) {
     let code;
-    const info = { busy: Boolean(activeJob), paused: await readPause(), admin: ADMIN_PROTOCOL, build };
+    const info = { busy: Boolean(activeJob), paused: await readPause(), admin: ADMIN_PROTOCOL, build, jobSession, activeJobId };
     try {
       await events.connect();
       const { job } = await post("/agent/poll", info);
@@ -31,8 +33,12 @@ export async function pollForever({
       connected = true;
       failures = 0;
       if (!info.busy && !info.paused && job) {
-        activeJob = run(job).finally(() => {
+        activeJobId = job.id;
+        activeJob = Promise.resolve().then(() => run(job)).catch(() => {
+          console.log(new Date().toISOString(), "Job runner failed; outcome uncertain");
+        }).finally(() => {
           activeJob = undefined;
+          activeJobId = null;
         });
       }
     } catch (error) {
@@ -47,6 +53,7 @@ export async function pollForever({
       device,
       online: connected,
       busy: Boolean(activeJob),
+      activeJobId,
       notifications: events.online(),
       failedPolls: failures,
     });
