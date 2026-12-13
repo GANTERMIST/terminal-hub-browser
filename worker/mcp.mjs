@@ -1,0 +1,62 @@
+import { json } from "./http.mjs";
+import { execute, toolError } from "./commands.mjs";
+import { visible } from "../policy.mjs";
+import { tools } from "./tool-catalog.mjs";
+import { REQUEST_LIMIT } from "../admin-tools.mjs";
+import project from "../agent/project.json" with { type: "json" };
+
+export const mcpHandler = {
+  async fetch(req, env, ctx) {
+    if (ctx.props?.userId !== "owner") return json({ error: "forbidden" }, 403);
+    if (req.method !== "POST") return new Response(null, { status: 405, headers: { Allow: "POST" } });
+    if (Number(req.headers.get("content-length") ?? 0) > REQUEST_LIMIT)
+      return json({ error: "too large" }, 413);
+    let body;
+    try {
+      const t = await req.text();
+      if (t.length > REQUEST_LIMIT) return json({ error: "too large" }, 413);
+      body = JSON.parse(t);
+    } catch {
+      return json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, 400);
+    }
+    if (!body || Array.isArray(body) || body.jsonrpc !== "2.0")
+      return json(
+        { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid request" } },
+        400,
+      );
+    const id = body.id;
+    if (id === undefined) return new Response(null, { status: 202 });
+    let result;
+    switch (body.method) {
+      case "initialize":
+        result = {
+          protocolVersion: ["2025-03-26", "2025-06-18", "2025-11-25"].includes(
+            body.params?.protocolVersion,
+          )
+            ? body.params.protocolVersion
+            : "2025-11-25",
+          capabilities: { tools: {} },
+          serverInfo: { name: "Terminal Hub", version: project.version + "." + project.build },
+          instructions:
+            "For long actions use job_submit then job_status. Do not retry a timed out action automatically.",
+        };
+        break;
+      case "ping":
+        result = {};
+        break;
+      case "tools/list":
+        result = { tools: tools.filter((item) => visible(item.name)) };
+        break;
+      case "tools/call":
+        try {
+          result = await execute(env, body.params?.name, body.params?.arguments ?? {});
+        } catch (e) {
+          result = toolError(e);
+        }
+        break;
+      default:
+        return json({ jsonrpc: "2.0", id, error: { code: -32601, message: "Method not found" } });
+    }
+    return json({ jsonrpc: "2.0", id, result });
+  },
+};

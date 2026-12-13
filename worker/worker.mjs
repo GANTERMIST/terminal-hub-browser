@@ -1,14 +1,12 @@
-import {panel} from "./panel.mjs";
-import {transfer} from "./transfer.mjs";
+import { json, hub } from "./http.mjs";
+import { execute, toolError } from "./commands.mjs";
+import { mcpHandler } from "./mcp.mjs";
+import { panel } from "./panel.mjs";
 import { usagePage } from "./usage.mjs";
-import { policy, visible, toolAllowed } from "../policy.mjs";
-import { codexTools } from "./codex-tools.mjs";
-import { tools, validate } from "./tool-catalog.mjs";
-import { devices, normalize, secretName } from "../devices.mjs";
-import { REQUEST_LIMIT } from "../admin-tools.mjs";
+import { policy } from "../policy.mjs";
+import { devices, secretName } from "../devices.mjs";
 export { TerminalHub } from "./queue.mjs";
 import { OAuthProvider } from "@cloudflare/workers-oauth-provider";
-const json = (x, status = 200) => Response.json(x, { status, headers: { "Cache-Control": "no-store" } });
 import project from "../agent/project.json" with { type: "json" };
 
 async function hash(s) {
@@ -27,125 +25,6 @@ async function valid(s, h) {
 function bearer(req) {
   return req.headers.get("authorization")?.match(/^Bearer ([a-f0-9]{64})$/)?.[1] ?? "";
 }
-const hub = (env) => env.HUB.get(env.HUB.idFromName("private-terminal-hub-v1"));
-const text = (value) => ({ content: [{ type: "text", text: JSON.stringify(value) }] });
-async function submit(env, name, args) {
-  if (!toolAllowed(name, args)) throw Error("Tool denied by policy");
-  validate(name, args);
-  const target = normalize(args.device);
-  const { device, ...params } = args;
-  if (target && !devices.includes(target)) throw Error("Unknown device");
-  const h = hub(env);
-  const spec = Object.hasOwn(codexTools, name) ? codexTools[name] : undefined;
-  const catalog = name === "codex_tools";
-  const jobName = catalog ? "list_local_mcp" : spec ? "call_local_mcp" : name;
-  const jobArgs = spec ? { source: "codex", tool: spec.tool, args: params } : params;
-  const id = await h.queue(target, jobName, jobArgs);
-  return { h, id, catalog };
-}
-async function execute(env, name, args) {
- 
-  if (!visible(name)) throw Error("Tool disabled");
-  if (name==="file_transfer") return text(await transfer(args,async(tool,params)=>{
-    const result=await execute(env,tool,params);
-    if(result.isError) throw Error("Transfer failed at "+tool);
-    return JSON.parse(result.content[0].text);
-  }));
-  if (name === "list_devices" || name === "agent_status") return text(await hub(env).list());
-  if (name === "job_submit") {
-    if (!args || Array.isArray(args) || Object.keys(args).length !== 2 ||
-        typeof args.tool !== "string" || args.tool === "codex_tools" ||
-        !args.args || typeof args.args !== "object" || Array.isArray(args.args)) throw Error("Invalid job arguments");
-    const { id } = await submit(env, args.tool, args.args);
-    return text({ job_id: id, state: "queued" });
-  }
-  if (name === "job_output" || name === "job_status" || name === "job_cancel") {
-    if (!args || Object.keys(args).length !== 1 ||
-        !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(args.job_id ?? "")) throw Error("Invalid job_id");
-    const h = hub(env);
-    if (name === "job_output") return text(await h.output(args.job_id));
-    if (name === "job_cancel") return text({ job_id: args.job_id, cancelled: await h.cancel(args.job_id) });
-    const row = await h.status(args.job_id);
-    if (!row) return text({ job_id: args.job_id, state: "not_found" });
-    const { result, id, ...meta } = row;
-    return { content: [...text({ job_id: id, ...meta }).content, ...(result?.content ?? [])] };
-  }
-  const { h, id, catalog } = await submit(env, name, args);
-  try {
-    const r = await h.waitResult(id);
-    if (r && catalog && !r.isError) {
-      const entries = JSON.parse(r.content[0].text).codex;
-      if (!Array.isArray(entries)) throw Error("Каталог Codex недоступен на устройстве.");
-      const installed = new Set(entries.map((entry) => entry.name));
-      const names = Object.entries(codexTools)
-        .filter(([, spec]) => installed.has(spec.tool) && policy.localTools.codex?.includes(spec.tool))
-        .map(([name]) => name);
-      return { content: [{ type: "text", text: JSON.stringify(names) }] };
-    }
-    if (r) return r;
-    throw Error("Device did not return within " + project.timing.waitMs/1000 + " seconds; command not retried. Check job_status with job_id=" + id);
-  } catch (e) {
-    await h.cancel(id);
-    throw e;
-  }
-}
-const toolError = (e) => ({
-  isError: true,
-  content: [{ type: "text", text: String(e.message ?? e).slice(0, 500) }],
-});
-const mcpHandler = {
-  async fetch(req, env, ctx) {
-    if (ctx.props?.userId !== "owner") return json({ error: "forbidden" }, 403);
-    if (req.method !== "POST") return new Response(null, { status: 405, headers: { Allow: "POST" } });
-    if (Number(req.headers.get("content-length") ?? 0) > REQUEST_LIMIT) return json({ error: "too large" }, 413);
-    let body;
-    try {
-      const t = await req.text();
-      if (t.length > REQUEST_LIMIT) return json({ error: "too large" }, 413);
-      body = JSON.parse(t);
-    } catch {
-      return json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, 400);
-    }
-    if (!body || Array.isArray(body) || body.jsonrpc !== "2.0")
-      return json(
-        { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid request" } },
-        400
-      );
-    const id = body.id;
-    if (id === undefined) return new Response(null, { status: 202 });
-    let result;
-    switch (body.method) {
-      case "initialize":
-        result = {
-          protocolVersion: ["2025-03-26", "2025-06-18", "2025-11-25"].includes(
-            body.params?.protocolVersion
-          )
-            ? body.params.protocolVersion
-            : "2025-11-25",
-          capabilities: { tools: {} },
-          serverInfo: { name: "Terminal Hub", version: project.version+"."+project.build },
-          instructions: "For long actions use job_submit then job_status. Do not retry a timed out action automatically.",
-        };
-        break;
-      case "ping":
-        result = {};
-        break;
-      case "tools/list":
-        result = { tools: tools.filter(item => visible(item.name)) };
-        break;
-      case "tools/call":
-        try {
-          result = await execute(env, body.params?.name, body.params?.arguments ?? {});
-        } catch (e) {
-          result = toolError(e);
-        }
-        break;
-      default:
-        return json({ jsonrpc: "2.0", id, error: { code: -32601, message: "Method not found" } });
-    }
-    return json({ jsonrpc: "2.0", id, result });
-  },
-};
 const esc = (v) => String(v).replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt(0) + ";");
 const defaultHandler = {
   async fetch(req, env) {

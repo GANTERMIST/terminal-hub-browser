@@ -4,24 +4,28 @@
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f5f6f1;color:#152f33;font:16px/1.58 system-ui,sans-serif}main,nav{max-width:1120px;margin:auto;padding:20px 4%}header{background:#102e32;color:white;padding:36px 0}header main{padding-block:0}nav{display:flex;flex-wrap:wrap;gap:12px 24px}a{color:#006c62;text-underline-offset:4px}nav a{text-decoration:none;font-weight:600}h1{font-size:clamp(34px,6vw,66px);line-height:1.04;letter-spacing:-.05em;margin:20px 0}h2{font-size:29px;letter-spacing:-.035em;margin:45px 0 12px}h3{margin:0 0 7px}small,header b{font:600 12px monospace;letter-spacing:.1em;color:#83e5c4}header p{max-width:690px;color:#d4e5e3}button,input,select{font:inherit;color:inherit;padding:10px 14px;border:1px solid #b6c8c0;border-radius:8px;background:white;max-width:100%}button,select,summary{cursor:pointer}button:hover,button[aria-pressed=true]{background:#12675e;color:white}#steps,.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(158px,100%),1fr));gap:10px;margin:15px 0}#steps button{text-align:left;font-weight:650}section,article,details{background:white;border:1px solid #d5ded8;border-radius:14px;padding:20px;margin:10px 0;overflow-wrap:anywhere}#focus{border-left:6px solid #149e80}summary{font-weight:650}code,pre{font:14px/1.65 Consolas,monospace;overflow-wrap:anywhere;background:#e6eeea;padding:2px 4px}pre{padding:14px;white-space:pre-wrap}p{margin:8px 0}#files{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(310px,100%),1fr));gap:10px}#files article{margin:0}input{width:100%;margin-bottom:10px}aside{background:#fff0d6;padding:15px;border-radius:10px}footer{padding:28px 0}label{display:block;font-weight:600;margin:10px 0}#flow{margin-top:8px}article a{font-family:monospace}button:focus-visible,summary:focus-visible{outline:3px solid orange}@media print{details>*{display:block!important}nav,input,button{display:none}article,section{break-inside:avoid}header{color:black;background:white}header p{color:black}}
 </style>
-<header><main><b>TERMINAL HUB &nbsp; / &nbsp; 2.0.0-PREVIEW.3 &nbsp; / &nbsp; WINDOWS + CLOUDFLARE</b>
+<header><main><b>TERMINAL HUB &nbsp; / &nbsp; 2.0.0-PREVIEW.4 &nbsp; / &nbsp; WINDOWS + CLOUDFLARE</b>
 <h1>Как проходит команда</h1><p>Проследите запрос от ChatGPT до ноутбука. Выберите пример, откройте нужный этап и перейдите прямо к исходникам. Примеры работают без сети и ничего не запускают.</p></main></header>
-<nav><a href="#release">Сборка 3</a><a href="#flow">Путь команды</a><a href="#map">Карта файлов</a><a href="#edit">Как изменить</a><a href="#errors">Ошибки</a><a href="#data">Данные</a><a href="#install">Сборка</a></nav>
+<nav><a href="#release">Сборка 4</a><a href="#flow">Путь команды</a><a href="#map">Карта файлов</a><a href="#edit">Как изменить</a><a href="#errors">Ошибки</a><a href="#data">Данные</a><a href="#install">Сборка</a></nav>
 <main>
-<section id="release"><h3>Сборка 3 · какую версию использует ноутбук?</h3>
-<p>Эта страница описывает исходники 2.0.0-preview.3. Она работает автономно. Для проверки реального подключения запросите <code>agent_status</code> или откройте <code>/dashboard</code> на своём Worker.</p>
+<section id="release"><h3>Сборка 4 · какую версию использует ноутбук?</h3>
+<p>Автономная карта проекта для версии 2.0.0-preview.4. Для проверки реального подключения запросите <code>agent_status</code> или откройте <code>/dashboard</code> на своём Worker.</p>
 <div class="grid"><article><b>Код на GitHub</b><p>Ветка main содержит исходники. Номер сборки и адрес сервера указаны в agent/project.json. Изменения в Git сами по себе не перезапускают ноутбуки.</p></article>
 <article><b>Сервер Cloudflare</b><p>Worker публикуется отдельно. Он проверяет права и передаёт задания в Durable Object. Старые агенты продолжают опрашивать сервер через HTTPS.</p></article>
 <article><b>Агент Windows</b><p>Поле build показывает версию агента. Пустое значение означает, что версия неизвестна. При notifications=false агент работает через опрос. При paused=true он не получает новые задания.</p></article></div>
 <details><summary>Как понять, что обновление установлено?</summary><p>Откройте %LOCALAPPDATA%&#92;TerminalHub&#92;Updates. В check.json статус downloaded означает, что загрузка завершена, cached означает, что файл уже есть. Оба статуса относятся к пакету на диске. Проверяйте версию запущенного агента через agent_status после установки. Если в меню нет новых инструментов, обновите каталог MCP в клиенте и проверьте permissions.json на устройстве и сервере.</p></details>
 <details><summary>Где менять параметры?</summary><p>Устройства и права задаются в permissions.json, а псевдонимы, адрес, интервалы и открытый ключ находятся в agent/project.json. Облачные ресурсы определены в worker/wrangler.jsonc. Личные ключи не копируйте в репозиторий. Для изменения кода подтверждений сначала изучите разницу в Git. Изменения контрольных сумм отслеживаются в agent/integrity.json.</p></details></section>
 <details open><summary>Как запустить или перезапустить Terminal Hub</summary><p>Откройте ярлык «Terminal Hub - Запуск и перезапуск». Hub.ps1 проверяет задачи Windows и незавершённые задания, останавливает старые процессы этой установки, запускает консоль и агент. Дождитесь сообщения о подключении. Консоль оставьте открытой. После перезапуска действует осторожный режим.</p><p>Для проверки процессов без перезапуска выполните <code>./Hub.ps1 -Mode Status</code> из папки установки. Если нет связи, проверьте журнал agent.log. Чтобы вернуть ярлык, используйте <code>./Hub.ps1 -Mode Shortcut</code>.</p></details>
+<h2>Как связаны модули</h2>
+<article><b>Запрос от клиента</b><p>worker.mjs принимает запрос → mcp.mjs разбирает JSON-RPC → commands.mjs выбирает устройство → queue.mjs сохраняет задание в SQLite.</p></article>
+<article><b>На компьютере</b><p>Hub.ps1 запускает консоль и агент. hub-agent.mjs собирает компоненты → polling.mjs получает задание через transport.mjs → jobs.mjs вызывает server.mjs по stdio. Разрешения определяют policy.mjs и локальная консоль.</p></article>
+<article><b>Ответ и сбои</b><p>jobs.mjs отправляет результат через /agent/finish. Если доставка не подтверждена, повторяется только отправка результата. При сбое опроса polling.mjs сохраняет занятость в status.json. Срок ожидания выдачи задания в очереди составляет 15 с.</p></article>
 <h2 id="flow">01 / Выполнение</h2>
 <label for="case">Какой запрос разобрать?</label><select id="case"><option>Сколько работает AL13?</option><option>PowerShell на AR</option><option>Чтение файла Codex</option><option>Задание при обрыве связи</option></select>
 <div id="steps"></div><section id="focus" aria-live="polite"></section>
 <button id="next">Следующий этап →</button>
 <details><summary>Чем отличаются WebSocket, HTTPS и stdio?</summary>
-<p>Агент сам соединяется с Worker. По WebSocket приходит только сигнал ready. После него агент сразу делает HTTPS-запрос /agent/poll. При недоступном сокете остаётся обычный опрос с паузой 5 секунд. При сбоях HTTP пауза увеличивается до 30 секунд. Настроенный HTTPS_PROXY или ALL_PROXY отключает сокет.</p>
+<p>Агент сам соединяется с Worker. По WebSocket приходит только сигнал ready. После него агент сразу делает HTTPS-запрос /agent/poll. При недоступном сокете остаётся обычный опрос с паузой 5 секунд. После первого UND_ERR_CONNECT_TIMEOUT агент ждёт 0,5 с до нового опроса. При серии ошибок пауза растёт до 30 с. Настроенный HTTPS_PROXY или ALL_PROXY отключает сокет.</p>
 <p>На ноутбуке агент запускает server.mjs через Node.js. Один процесс пишет сообщения MCP в стандартный ввод другого и читает ответы из стандартного вывода. Поэтому отладочные сообщения локального сервера нельзя выводить через console.log.</p></details>
 <h2 id="map">02 / Карта файлов</h2>
 <p>В исходном дереве ссылки открывают соседние файлы. В установленном клиенте нет серверной части. Для неё откройте полное дерево проекта.</p>
@@ -82,9 +86,9 @@ powershell -NoProfile -File installer/Build.ps1</pre>
 </main><script>
 const $=id=>document.getElementById(id);
 const files=[
-["worker/worker.mjs","Облако","fetch, execute, submit. OAuth, выбор ноутбука, маршруты /agent и ожидание ответа."],
+["worker/worker.mjs","Облако","Настройка OAuth, проверка устройства, маршруты /agent и /owner-check."],
 ["worker/queue.mjs","Очередь","TerminalHub.queue, poll, finish, status, cancel. SQLite, WebSocket, выдача и срок жизни."],
-["agent/hub-agent.mjs","Агент","post, execute, run, report. Опрос, тайм-аут, клиент MCP, отправка результата."],
+["agent/hub-agent.mjs","Агент","Проверка конфигурации, один экземпляр на устройство, запуск опроса."],
 ["agent/server.mjs","Сервер","Регистрация инструментов MCP, соединение stdio и проверка версий."],
 ["agent/diagnostics.mjs","Диагностика","queries и attachDiagnostics. Память, диски, uptime и системные сведения."],
 ["agent/terminal-commands.mjs","Терминал","runTerminal. Обёртка terminal.run_command, проверка длины и рабочей папки."],
@@ -101,7 +105,7 @@ const files=[
 ["worker/tool-catalog.mjs","Каталог","descriptions, extras, required и validate. Аргументы и видимость в MCP."],
 ["worker/wrangler.jsonc","Развёртывание","Привязки Durable Object, SQLite и KV."],
 ["worker/usage.mjs","Квота","Отображение замера Cloudflare."],
-["agent/monitor.mjs","Связь","Уведомления WebSocket, резервный опрос, категории ошибок и пауза."],
+["agent/monitor.mjs","Связь","Уведомления WebSocket, status.json, категории ошибок и пауза."],
 ["Install.ps1","Установка","Задачи планировщика, запуск, проверка подключения и восстановление."],
 ["installer/Build.ps1","Сборка","Состав клиентского архива и сборка EXE."],
 ["installer/Setup.cs","Установщик","Мастер установки, DPAPI, выбор профиля и проверка пакета."],
@@ -125,18 +129,40 @@ const files=[
 ["tests/config.test.mjs","Тесты конфигурации","Проверка настройки форка и списка устройств."],
 ["tests/updates.test.mjs","Тесты обновлений","Проверка подписи, кэша и защиты от отката."],
 ["installer/Legacy-Updates.ps1","Обновления","Получение пакетов на старых клиентах Windows."],
-["worker/package.json","Зависимости","OAuth и Wrangler. Облачная часть собирается отдельно."]];
+["worker/package.json","Зависимости","OAuth и Wrangler. Облачная часть собирается отдельно."],
+["agent/transport.mjs","HTTPS","Пул соединений, системные переменные прокси, тайм-ауты и безопасные сообщения об ошибках."],
+["agent/polling.mjs","Опрос","Пауза, занятость, восстановление связи и обновление статуса."],
+["agent/jobs.mjs","Выполнение","Локальный клиент MCP, прогресс, доставка результата."],
+["worker/mcp.mjs","Вход MCP","Проверка владельца, JSON-RPC, перечень инструментов и вызов команды."],
+["worker/commands.mjs","Команды","Проверка политики и параметров, выбор устройства, постановка в очередь и ожидание."],
+["worker/http.mjs","Общие функции Worker","Ответы JSON и ссылка на единый Durable Object."],
+["tests/connection.test.mjs","Проверки связи","Повторное использование соединения, сбой опроса, пауза и маршрутизация MCP."],
+["agent/configured-mcp.py", "Локальные MCP", "Запуск настроенных серверов."],
+["agent/runtime.mjs", "Окружение", "Переменные дочерних процессов и формат ответа."],
+["agent/smoke-test.mjs", "Проверка агента", "Проверка локального сервера."],
+["agent/start-agent.ps1", "Старт агента", "Настройка прокси, чтение регистрации Windows и журнал."],
+["agent/verify-codex-workspace.mjs", "Рабочая папка", "Проверка доступа к рабочей папке Codex."],
+["devices.mjs", "Устройства", "Идентификаторы, псевдонимы и имена параметров."],
+["docs/build-guide.mjs", "Справочник", "Сборка автономной карты из Git."],
+["installer/Manage.ps1", "Установка", "Управление установленным клиентом."],
+["installer/Preflight.ps1", "Установка", "Предварительные проверки Windows."],
+["permissions.html", "Настройки", "Интерфейс управления разрешениями."],
+["Apply-Permissions.ps1", "Настройки", "Применение разрешений."],
+["tests/admin.test.mjs", "Тесты", "Локальные операции с файлами."],
+["tests/terminal-policy.test.mjs", "Тесты", "Проверка ограничений команд."],
+["worker/Update-Usage.ps1", "Статистика", "Обновление данных об использовании."],
+["worker/codex-tools.mjs", "Каталог Codex", "Сопоставление имён инструментов."]];
 const link=i=>'<a href="../'+files[i][0]+'">'+files[i][0]+'</a>';
 function search(){const v=$("q").value.toLowerCase().trim();$("files").textContent="";let n=0;files.forEach(([p,t,d],i)=>{if(!files[i].join(" ").toLowerCase().includes(v))return;n++;$("files").insertAdjacentHTML("beforeend","<article><b>"+t+"</b><br>"+link(i)+"<p>"+d+"</p></article>")});$("count").textContent="Найдено "+n+" из "+files.length}
 $("q").oninput=search;search();
 const routes=[
 [[0,"Клиент вызывает uptime с device=al13. Worker проверяет OAuth и аргументы."],[1,"queue создаёт запись queued. На один ноутбук допускается одно незавершённое задание."],[2,"Агент AL13 забирает запрос. poll меняет состояние на claimed."],[4,"Локальный сервер вызывает uptime. Значение измеряется в секундах."],[1,"finish сохраняет ответ. Worker возвращает его клиенту."]],
 [[0,"Для долгой операции выберите job_submit с tool=powershell_run. Сохраните job_id."],[8,"attach находит обработчик. Для terminal.run_command есть дополнительный этап runTerminal."],[6,"Проверяются сценарий и рабочий каталог. Агент обращается к локальной консоли."],[9,"Подтверждение зависит от режима и срока доступа."],[7,"Python запускает powershell.exe. У прямого вызова предел 600 секунд."],[1,"job_output показывает доступный фрагмент. job_status возвращает окончательный ответ."]],
-[[0,"codex_read_file преобразуется в call_local_mcp для источника codex."],[8,"readConfig проверяет локальную конфигурацию и разрешённый инструмент."],[12,"Рабочая папка использует собственное подтверждение."],[11,"Сервер проверяет относительный путь и лимит, затем читает файл."],[2,"Агент доставляет результат на /agent/finish."]],
-[[1,"Невыданная команда через 15 секунд становится expired."],[19,"Если уведомление потеряно, агент продолжает опрос по HTTPS."],[2,"Повторяется доставка готового результата, а не выполнение действия."],[1,"Через 2 часа с момента создания выданное задание без ответа получает статус uncertain. Проверьте фактический результат вручную."]]];
+[[48,"codex_read_file преобразуется в call_local_mcp для источника codex."],[8,"readConfig проверяет локальную конфигурацию и разрешённый инструмент."],[12,"Рабочая папка использует собственное подтверждение."],[11,"Сервер проверяет относительный путь и лимит, затем читает файл."],[46,"Агент доставляет результат на /agent/finish."]],
+[[1,"Невыданная команда через 15 секунд становится expired."],[19,"Если уведомление потеряно, агент продолжает опрос по HTTPS."],[46,"Повторяется доставка готового результата, а не выполнение действия."],[1,"Через 2 часа с момента создания выданное задание без ответа получает статус uncertain. Проверьте фактический результат вручную."]]];
 let index=0;
 function draw(i){const r=routes[$("case").selectedIndex];index=i%r.length;$("steps").innerHTML=r.map(([f],j)=>'<button aria-pressed="'+(j===index)+'">'+(j+1)+' · '+files[f][1]+'</button>').join("");[...$("steps").children].forEach((b,j)=>b.onclick=()=>draw(j));const [f,d]=r[index];$("focus").innerHTML="<h3>"+files[f][1]+"</h3><p>"+d+"</p>"+link(f);$("next").textContent=index===r.length-1?"Сначала ↺":"Следующий этап →"}
 $("case").onchange=()=>draw(0);$("next").onclick=()=>draw(index+1);draw(0);
-const hints={"fetch failed":"Сверьте route, code и elapsed_ms в agent.log. ENOTFOUND указывает на разрешение имени. ECONNRESET означает сброс соединения. По одной строке fetch failed нельзя установить причину.","HTTP 401 / 403":"Проверьте регистрацию устройства, адрес Worker и владельца OAuth. Не отправляйте токены в чат.","Инструмент отсутствует":"Сравните tools/list, permissions.json, версию Worker и список локальных источников. Редактор только сохраняет файл.","Действие не разрешено":"Сверьте consent.log, доступность консоли и срок ожидания 30 секунд. Отказ, истечение времени и недоступность канала могут выглядеть одинаково.","55 секунд без ответа":"Синхронный вызов перестал ждать. По job_id запросите job_status. Отменить можно только queued.","Agent paused":"Проверьте паузу в меню трея. Уже взятые задания не останавливаются.","Device offline":"Смотрите last_seen. После 30 секунд без опроса устройство считается отключённым. Проверьте задачи Windows и журнал."};
+const hints={"UND_ERR_CONNECT_TIMEOUT":"Проверьте доступность прокси и /health. Сопоставьте время ошибки с последующим Connected и failed_polls. Перед повторной отправкой команды проверьте job_status. Тайм-аут соединения сам по себе не объясняет причину сбоя.","fetch failed":"Сверьте route, code и elapsed_ms в agent.log. ENOTFOUND указывает на разрешение имени. ECONNRESET означает сброс соединения. По одной строке fetch failed нельзя установить причину.","HTTP 401 / 403":"Проверьте регистрацию устройства, адрес Worker и владельца OAuth. Не отправляйте токены в чат.","Инструмент отсутствует":"Сравните tools/list, permissions.json, версию Worker и список локальных источников. Редактор только сохраняет файл.","Действие не разрешено":"Сверьте consent.log, доступность консоли и срок ожидания 30 секунд. Отказ, истечение времени и недоступность канала могут выглядеть одинаково.","55 секунд без ответа":"Синхронный вызов перестал ждать. По job_id запросите job_status. Отменить можно только queued.","Agent paused":"Проверьте паузу в меню трея. Уже взятые задания не останавливаются.","Device offline":"Смотрите last_seen. После 30 секунд без опроса устройство считается отключённым. Проверьте задачи Windows и журнал."};
 for(const name in hints)$("err").add(new Option(name,name));$("err").onchange=()=>$("help").textContent=hints[$("err").value];$("err").onchange();
 </script></html>
