@@ -1,6 +1,7 @@
 {
   "name": "terminal-hub",
   "main": "worker.mjs",
+  "keep_vars": true,
   "compatibility_date": "2026-12-03",
   "account_id": "f6396041ff92b67cca9f65e21b2f23fa",
   "workers_dev": true,
