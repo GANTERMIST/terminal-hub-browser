@@ -128,6 +128,12 @@ try {
         }
     }
     Wait-HubReady $Device $startedAt $consoleTaskName
+    Remove-Item -LiteralPath (Join-Path $state 'stopped.flag') -ErrorAction SilentlyContinue
+    try {
+        $autoEnabled = @((Get-ScheduledTask -TaskName $agentTaskName).Triggers | Where-Object Enabled).Count -gt 0
+        if ($autoEnabled) { & (Join-Path $PSScriptRoot 'Watchdog.ps1') -Install }
+        else { & (Join-Path $PSScriptRoot 'Watchdog.ps1') -Uninstall }
+    } catch { Write-Warning ('Watchdog setup failed: ' + $_.Exception.Message) }
     try { New-HubShortcut $PSScriptRoot } catch { Write-Warning $_.Exception.Message }
     Write-Output "Terminal Hub connected as $Device. Task backup: $backup"
 } catch {

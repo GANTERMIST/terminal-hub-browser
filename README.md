@@ -13,6 +13,7 @@
 | Задача | Файлы |
 | --- | --- |
 | Запуск Windows и проверка состояния | `Hub.ps1`, `agent/start-agent.ps1`, `agent/hub-agent.mjs` |
+| Автовосстановление Windows | `Watchdog.ps1`: проверка heartbeat каждую минуту, перезапуск только свободного агента |
 | HTTPS, прокси и время ожидания | `agent/transport.mjs`, `agent/project.json` |
 | Опрос, занятость и уведомления | `agent/polling.mjs`, `agent/monitor.mjs` |
 | Исполнение и доставка ответа | `agent/jobs.mjs`, `agent/server.mjs` |

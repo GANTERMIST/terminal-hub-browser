@@ -1,6 +1,7 @@
 ﻿param(
   [ValidateSet('Launch','Start','Restart','Stop','Status','Shortcut','Library')]
-  [string]$Mode='Launch'
+  [string]$Mode='Launch',
+  [switch]$Watchdog
 )
 # Два компонента Windows, одна точка управления. Установщик подключает функции через Library.
 function Get-HubChild($Folder,$File) {
@@ -81,21 +82,27 @@ try {
     }
     return
   }
+  $state=Join-Path $env:LOCALAPPDATA 'TerminalHub'
+  $stopFlag=Join-Path $state 'stopped.flag'
+  if($Watchdog -and ($Mode -ne 'Restart' -or (Test-Path $stopFlag) -or (Test-Path (Join-Path $state 'pause.flag')))){return}
   if($Mode -ne 'Stop' -and $tasks.State -contains 'Disabled'){throw 'Задача Terminal Hub отключена в планировщике.'}
   if($Mode -eq 'Start' -and $tasks[0].State -eq 'Running' -and $tasks[1].State -eq 'Running'){
+    if(!$Watchdog){Remove-Item -LiteralPath $stopFlag -ErrorAction SilentlyContinue}
     Write-Output 'Обе задачи уже запущены.';return
   }
-  $state=Join-Path $env:LOCALAPPDATA 'TerminalHub'
   $status=Join-Path $state 'status.json'
   if(Test-Path $status){
-    $info=Get-Content $status -Raw | ConvertFrom-Json
-    if($info.busy -and [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()-$info.at -lt 30000){throw 'Выполняется задание. Дождитесь окончания.'}
+    $info=$null
+    try{$info=Get-Content $status -Raw | ConvertFrom-Json}catch{if(!$Watchdog){throw}}
+    if($info.busy -and ($Watchdog -or [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()-$info.at -lt 30000)){throw 'Выполняется задание. Дождитесь окончания.'}
   }
   $event=Get-Content (Join-Path $state 'agent.log') -Tail 80 -ErrorAction SilentlyContinue |
     Where-Object {$_ -match ' (started |finished |result delivery failed |Starting )'} | Select-Object -Last 1
   if($event -match '^(\S+) \S+ started ' -and [DateTimeOffset]::Parse($Matches[1]) -gt [DateTimeOffset]::UtcNow.AddHours(-2) -and (Get-HubChild $folder $files[0])){
     throw 'В журнале есть незавершённое задание. Проверьте agent.log.'
   }
+  if($Mode -eq 'Stop'){New-Item -Path $stopFlag -ItemType File -Force | Out-Null}
+  elseif(!$Watchdog){Remove-Item -LiteralPath $stopFlag -ErrorAction SilentlyContinue}
   Write-Host "Terminal Hub / $device"
   foreach($i in 0,1){Stop-HubInstance $tasks[$i] @($folder) $files[$i]}
   if($Mode -eq 'Stop'){Write-Output 'Остановлено.';return}

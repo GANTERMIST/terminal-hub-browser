@@ -34,10 +34,20 @@ try {
     if ((Test-Path -LiteralPath $log) -and (Get-Item -LiteralPath $log).Length -gt 524288) {
         Move-Item -LiteralPath $log -Destination "$log.old" -Force
     }
+    # Native stderr is not itself a terminating PowerShell error.
+    $ErrorActionPreference = 'Continue'
     & $node (Join-Path $PSScriptRoot 'hub-agent.mjs') 2>&1 | ForEach-Object {
         Add-Content -LiteralPath $log -Value $_.ToString() -Encoding UTF8
     }
-    exit $LASTEXITCODE
+    $code = $LASTEXITCODE
+    $ErrorActionPreference = 'Stop'
+    Add-Content -LiteralPath $log -Value ("{0} Agent exited code={1}" -f [DateTimeOffset]::UtcNow.ToString('o'),$code) -Encoding UTF8
+    # The poll loop should never exit normally. Let Task Scheduler recover it.
+    if ($code -eq 0) { $code = 1 }
+    exit $code
+} catch {
+    Add-Content -LiteralPath $log -Value ("{0} Agent launcher failed type={1} line={2}" -f [DateTimeOffset]::UtcNow.ToString('o'),$_.Exception.GetType().Name,$_.InvocationInfo.ScriptLineNumber) -Encoding UTF8
+    exit 1
 } finally {
     Remove-Item Env:HUB_TOKEN -ErrorAction SilentlyContinue
 }
