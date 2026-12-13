@@ -25,6 +25,7 @@ export class TerminalHub extends DurableObject {
     this.sql.exec(
       "CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY,device TEXT NOT NULL,tool TEXT NOT NULL,args TEXT NOT NULL,state TEXT NOT NULL,created INTEGER NOT NULL,result TEXT)"
     );
+    this.sql.exec("CREATE TABLE IF NOT EXISTS idle_proofs (device TEXT PRIMARY KEY,session TEXT NOT NULL,since INTEGER NOT NULL,checked INTEGER NOT NULL)");
     this.sql.exec("CREATE INDEX IF NOT EXISTS jobs_device_state_created ON jobs(device,state,created)");
     this.sql.exec("CREATE INDEX IF NOT EXISTS jobs_state_created ON jobs(state,created)");
     this.sql.exec("CREATE INDEX IF NOT EXISTS jobs_created ON jobs(created)");
@@ -57,13 +58,16 @@ export class TerminalHub extends DurableObject {
   }
   async list() {
     const rows = Array.from(this.sql.exec("SELECT * FROM devices"));
+    const pending = Array.from(this.sql.exec("SELECT id,device,state,created FROM jobs WHERE state IN ('queued','claimed') AND created>? ORDER BY created", Date.now()-EXECUTION_TTL));
     return devices.map((id) => {
       const r = this.seen.get(id) ?? rows.find((x) => x.id === id);
+      const p = pending.find(x=>x.device===id);
       return {
         device: id,
         online: !!r && Date.now() - r.last_seen < project.timing.offlineMs,
         busy: !!r?.busy, build:r?.build ?? null, paused:!!r?.paused, notifications:!!this.ctx.getWebSockets?.(id).length,
         last_seen: r ? new Date(r.last_seen).toISOString() : null,
+        pending_job: p ? { id:p.id,state:p.state,age_ms:Math.max(0,Date.now()-p.created) } : null,
       };
     });
   }
@@ -82,9 +86,13 @@ export class TerminalHub extends DurableObject {
       // A new agent explicitly reports its process session and current job. Two idle observations
       // from that session allow recovery of a claim whose result was lost. Never replay it.
       const idleSession = !busy && typeof info.jobSession === "string" && SESSION_ID.test(info.jobSession) && info.activeJobId === null ? info.jobSession : null;
-      const idleSince = idleSession ? (prev?.idleSession === idleSession && prev.idleSince != null ? prev.idleSince : now) : null;
-      const idleChecked = idleSince != null && idleSession === prev?.idleSession && idleSince === prev?.idleSince && prev?.idleChecked === true;
-      this.seen.set(id, { id, last_seen: now, busy: state, admin, idleSession, idleSince, idleChecked, build: typeof info.build==="string" && /^[0-9][a-zA-Z0-9.-]{0,47}$/.test(info.build)?info.build:null, paused:info.paused===true, persisted: write ? now : prev.persisted });
+      const proof = Array.from(this.sql.exec("SELECT session,since,checked FROM idle_proofs WHERE device=?",id))[0];
+      if (idleSession && proof?.session !== idleSession) {
+        this.sql.exec("INSERT INTO idle_proofs VALUES (?,?,?,0) ON CONFLICT(device) DO UPDATE SET session=excluded.session,since=excluded.since,checked=0",id,idleSession,now);
+      } else if (!idleSession && proof) {
+        this.sql.exec("DELETE FROM idle_proofs WHERE device=?",id);
+      }
+      this.seen.set(id, { id, last_seen: now, busy: state, admin, build: typeof info.build==="string" && /^[0-9][a-zA-Z0-9.-]{0,47}$/.test(info.build)?info.build:null, paused:info.paused===true, persisted: write ? now : prev.persisted });
       if (write)
         this.sql.exec(
           "INSERT INTO devices VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET last_seen=excluded.last_seen,busy=excluded.busy",
@@ -92,8 +100,8 @@ export class TerminalHub extends DurableObject {
           now,
           state
         );
-      if (!idleChecked && idleSince != null && now - idleSince >= IDLE_PROOF_MS) {
-        this.seen.get(id).idleChecked = true;
+      if (idleSession && proof?.session === idleSession && !proof.checked && now - proof.since >= IDLE_PROOF_MS) {
+        this.sql.exec("UPDATE idle_proofs SET checked=1 WHERE device=?",id);
         this.sql.exec("UPDATE jobs SET state='uncertain' WHERE device=? AND state='claimed' AND created<=?", id, now - IDLE_PROOF_MS);
         const preview = this.previews.get(id);
         if (preview && !Array.from(this.sql.exec("SELECT id FROM jobs WHERE id=? AND state='claimed'", preview.id)).length) this.previews.delete(id);
@@ -108,8 +116,7 @@ export class TerminalHub extends DurableObject {
       )[0];
       if (!j) return null;
       // A poll that hands out work cannot serve as an idle confirmation for that work.
-      this.seen.get(id).idleSince = null;
-      this.seen.get(id).idleChecked = false;
+      if (idleSession || proof) this.sql.exec("DELETE FROM idle_proofs WHERE device=?",id);
       if (Object.hasOwn(adminTools, j.tool)) {
         if (admin !== ADMIN_PROTOCOL) return null;
         this.sql.exec("UPDATE jobs SET state='claimed',args='{}' WHERE id=?", j.id);
