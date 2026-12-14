@@ -19,17 +19,33 @@ export class TerminalHub extends DurableObject {
     this.seen = new Map();
     this.waiters = new Map();
     this.lastCleanup = 0;
+    this.sql.exec("CREATE TABLE IF NOT EXISTS timings (id TEXT PRIMARY KEY, device TEXT, claimed INTEGER, queued INTEGER, finished INTEGER, execution INTEGER)");
+    this.sql.exec("CREATE INDEX IF NOT EXISTS timings_device_finished ON timings(device,finished)");
+    this.sql.exec("CREATE TABLE IF NOT EXISTS connections (device TEXT, opened INTEGER)");
     this.sql.exec(
       "CREATE TABLE IF NOT EXISTS devices (id TEXT PRIMARY KEY,last_seen INTEGER NOT NULL,busy INTEGER NOT NULL)"
     );
     this.sql.exec(
       "CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY,device TEXT NOT NULL,tool TEXT NOT NULL,args TEXT NOT NULL,state TEXT NOT NULL,created INTEGER NOT NULL,result TEXT)"
     );
+    this.sql.exec("CREATE TABLE IF NOT EXISTS panel_sessions (digest TEXT PRIMARY KEY, expires INTEGER NOT NULL)");
     this.sql.exec("CREATE TABLE IF NOT EXISTS idle_proofs (device TEXT PRIMARY KEY,session TEXT NOT NULL,since INTEGER NOT NULL,checked INTEGER NOT NULL)");
     this.sql.exec("CREATE INDEX IF NOT EXISTS jobs_device_state_created ON jobs(device,state,created)");
     this.sql.exec("CREATE INDEX IF NOT EXISTS jobs_state_created ON jobs(state,created)");
     this.sql.exec("CREATE INDEX IF NOT EXISTS jobs_created ON jobs(created)");
     this.sql.exec("CREATE INDEX IF NOT EXISTS jobs_done_chunks_created ON jobs(created) WHERE tool='file_read_chunk' AND state='done'");
+  }
+  openPanel(digest, expires) {
+    this.sql.exec("DELETE FROM panel_sessions WHERE expires <= ?", Date.now());
+    this.sql.exec("INSERT INTO panel_sessions VALUES (?, ?)", digest, expires);
+  }
+  closePanel(digest) {
+    this.sql.exec("DELETE FROM panel_sessions WHERE digest = ?", digest);
+  }
+  hasPanel(digest) {
+    return Array.from(this.sql.exec(
+      "SELECT 1 FROM panel_sessions WHERE digest = ? AND expires > ?", digest, Date.now()
+    )).length === 1;
   }
   async fetch(req) {
     const id = req.headers.get("x-device");
@@ -38,9 +54,43 @@ export class TerminalHub extends DurableObject {
     const [client,server] = Object.values(new WebSocketPair());
     for (const old of this.ctx.getWebSockets(id)) old.close(1000,"Reconnected");
     this.ctx.acceptWebSocket(server,[id]);
+    this.sql.exec("INSERT INTO connections VALUES (?,?)", id, Date.now());
     return new Response(null,{status:101,webSocket:client});
   }
-  webSocketMessage(socket) { socket.close(1008,"Receive only"); }
+  async webSocketMessage(socket, message) {
+    const [device] = this.ctx.getTags(socket);
+    if (!devices.includes(device) || typeof message !== "string" || message.length > 950000)
+      return socket.close(1008, "Invalid frame");
+    let frame;
+    try { frame = JSON.parse(message); } catch { return socket.close(1008, "Invalid JSON"); }
+    const { seq, path, body } = frame ?? {};
+    if (!Number.isSafeInteger(seq) || !body || typeof body !== "object" || Array.isArray(body))
+      return socket.close(1008, "Invalid request");
+    let response;
+    if (path === "/agent/poll" && message.length <= 2048) {
+      response = { job: await this.poll(device, body.busy === true, body.admin, body, true) };
+    } else if (path === "/agent/finish") {
+      response = { ok: await this.finish(device, body.id, body.result, body.executionMs) };
+    } else return socket.close(1008, "Unsupported path");
+    socket.send(JSON.stringify({seq, response}));
+  }
+  async dashboard() {
+    const now = Date.now();
+    return (await this.list()).map(row => {
+      const current = this.seen.get(row.device);
+      const samples = Array.from(this.sql.exec(
+        "SELECT queued,execution,finished,finished-claimed+queued AS total FROM timings WHERE device=? AND finished>=? ORDER BY finished DESC",
+        row.device, now - 3600000
+      ));
+      const totals = samples.map(s => s.total).sort((a,b) => a-b);
+      const count = totals.length;
+      const opens = Array.from(this.sql.exec("SELECT COUNT(*) AS n FROM connections WHERE device=? AND opened>=?", row.device, now-86400000))[0].n;
+      return {...row, opens, rtt: current?.rtt, ws: current?.ws && row.notifications,
+        last: samples[0], count,
+        average: count ? Math.round(totals.reduce((a,b) => a+b, 0)/count) : null,
+        p95: totals[Math.ceil(count*0.95)-1] ?? null };
+    });
+  }
   webSocketClose(socket,code) { socket.close(1000); }
   webSocketError() {}
   progress(device,id,preview) {
@@ -56,7 +106,8 @@ export class TerminalHub extends DurableObject {
     const p=this.previews.get(job.device);
     return {state:job.state,preview:job.state==="claimed" && p?.id===id ? p.preview:null, result:job.result};
   }
-  async list() {
+  async list(withSpeed = false) {
+    if (withSpeed === true) return this.dashboard();
     const rows = Array.from(this.sql.exec("SELECT * FROM devices"));
     const pending = Array.from(this.sql.exec("SELECT id,device,state,created FROM jobs WHERE state IN ('queued','claimed') AND created>? ORDER BY created", Date.now()-EXECUTION_TTL));
     return devices.map((id) => {
@@ -71,11 +122,13 @@ export class TerminalHub extends DurableObject {
       };
     });
   }
-  async poll(id, busy, admin, info={}) {
+  async poll(id, busy, admin, info={}, ws=false) {
     const now = Date.now();
     return this.ctx.storage.transactionSync(() => {
       if (now - this.lastCleanup >= 60000) {
         this.expire(now);
+        this.sql.exec("DELETE FROM timings WHERE claimed<?", now-RESULT_TTL);
+        this.sql.exec("DELETE FROM connections WHERE opened<?", now-RESULT_TTL);
         this.sql.exec("DELETE FROM jobs WHERE created < ?", now - RESULT_TTL);
         this.sql.exec("DELETE FROM jobs WHERE tool='file_read_chunk' AND state='done' AND created < ?", now - FILE_CHUNK_TTL);
         this.lastCleanup = now;
@@ -92,7 +145,8 @@ export class TerminalHub extends DurableObject {
       } else if (!idleSession && proof) {
         this.sql.exec("DELETE FROM idle_proofs WHERE device=?",id);
       }
-      this.seen.set(id, { id, last_seen: now, busy: state, admin, build: typeof info.build==="string" && /^[0-9][a-zA-Z0-9.-]{0,47}$/.test(info.build)?info.build:null, paused:info.paused===true, persisted: write ? now : prev.persisted });
+      const rtt = Number.isSafeInteger(info.rttMs) && info.rttMs >= 0 && info.rttMs < 60000 ? info.rttMs : null;
+      this.seen.set(id, { id, rtt, ws, capture: info.capture === true, last_seen: now, busy: state, admin, build: typeof info.build==="string" && /^[0-9][a-zA-Z0-9.-]{0,47}$/.test(info.build)?info.build:null, paused:info.paused===true, persisted: write ? now : prev.persisted });
       if (write)
         this.sql.exec(
           "INSERT INTO devices VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET last_seen=excluded.last_seen,busy=excluded.busy",
@@ -109,7 +163,7 @@ export class TerminalHub extends DurableObject {
       if (busy || info.paused===true) return null;
       const j = Array.from(
         this.sql.exec(
-          "SELECT id,tool,args FROM jobs WHERE device=? AND state='queued' AND created>? ORDER BY created LIMIT 1",
+          "SELECT id,tool,args,created FROM jobs WHERE device=? AND state='queued' AND created>? ORDER BY created LIMIT 1",
           id,
           now - QUEUE_TTL
         )
@@ -123,10 +177,11 @@ export class TerminalHub extends DurableObject {
       } else {
         this.sql.exec("UPDATE jobs SET state='claimed' WHERE id=?", j.id);
       }
+      this.sql.exec("INSERT INTO timings VALUES (?,?,?,?,NULL,NULL)", j.id, id, now, Math.max(0, now-j.created));
       return { id: j.id, tool: j.tool, args: JSON.parse(j.args) };
     });
   }
-  async finish(id, jobId, result) {
+  async finish(id, jobId, result, executionMs) {
     if (
       typeof jobId !== "string" ||
       !Array.isArray(result?.content) ||
@@ -143,8 +198,11 @@ export class TerminalHub extends DurableObject {
         )
       )[0];
       if (!j) return false;
-      if (j.state === "claimed" || j.state === "uncertain")
+      if (j.state === "claimed" || j.state === "uncertain") {
         this.sql.exec("UPDATE jobs SET state='done',result=? WHERE id=?", JSON.stringify(result), jobId);
+        const ms = Number.isSafeInteger(executionMs) && executionMs >= 0 && executionMs <= EXECUTION_TTL ? executionMs : null;
+        this.sql.exec("UPDATE timings SET finished=?,execution=? WHERE id=?", Date.now(), ms, jobId);
+      }
       return true;
     });
     if (ok && this.previews.get(id)?.id===jobId) this.previews.delete(id);
@@ -161,6 +219,8 @@ export class TerminalHub extends DurableObject {
     if (list.some(x=>x.device===target && x.paused)) throw Error("Agent paused");
     if (!list.some((x) => x.device === target && x.online)) throw Error("Device offline: " + target);
     const queued = this.ctx.storage.transactionSync(() => {
+      if (Object.hasOwn(args, "capture_after_ms") && !this.seen.get(target)?.capture)
+        throw Error("Для снимка после действия обновите агент");
       if (Object.hasOwn(adminTools, name) && this.seen.get(target)?.admin !== ADMIN_PROTOCOL)
         throw Error("Wait for the updated agent to check in: " + target);
       this.expire(Date.now());

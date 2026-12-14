@@ -1,6 +1,7 @@
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
-$config = Get-Content -Raw -LiteralPath wrangler.jsonc | ConvertFrom-Json
+$config = & node.exe ./read-config.mjs | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or !$config.account_id) { throw 'Invalid Wrangler configuration' }
 $wrangler = Join-Path $PSScriptRoot 'node_modules/.bin/wrangler.cmd'
 $ErrorActionPreference = 'Continue'
 $rawCredential = & $wrangler auth token --json 2>$null

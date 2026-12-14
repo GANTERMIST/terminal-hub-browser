@@ -82,3 +82,95 @@ test("legacy or invalid idle reports cannot release claims",async()=>{
   await h.poll("ar",false);
   assert.equal(h.status(id).state,"claimed");
 });
+import { panel } from "../worker/panel.mjs";
+import { hash } from "../worker/auth.mjs";
+import { quota } from "../worker/usage.mjs";
+
+test("Панель проверяет владельца, срок действия сеанса и выход", async () => {
+  const {h,db} = setup();
+  const queue = setup().h;
+  const key = await hash(crypto.randomUUID());
+  let reads = 0;
+  const env = {
+    HUB: {idFromName: x => x, get: id => id === "terminal-hub-panel-v1" ? h : queue},
+    OWNER_HASH: await hash(key),
+    OAUTH_KV: {get: async () => {reads++; return {at:new Date().toISOString(),used:20};}},
+  };
+  const origin = "https://hub.example.org";
+  const get = (path, cookie="") => panel(new Request(origin+path,{headers:{cookie}}),env);
+  const post = (path, value, cookie="", from=origin) => panel(new Request(origin+path,{
+    method:"POST", headers:{cookie,origin:from}, body:new URLSearchParams({key:value})
+  }),env);
+  for(const path of ["/","/usage","/dashboard"]) {
+    assert.doesNotMatch(await (await get(path)).text(), /AL13|квоты|В сети/);
+  }
+  assert.equal((await post("/login",key,"","https://other.invalid")).status,403);
+  assert.equal((await post("/login","bad")).status,401);
+  assert.equal(reads,0);
+  const response = await post("/login",key);
+  assert.equal(response.status,303);
+  const set = response.headers.get("set-cookie");
+  assert.match(set,/Secure; HttpOnly; SameSite=Strict/);
+  const cookie = set.split(";")[0];
+  const page = await get("/",cookie);
+  assert.match(page.headers.get("cache-control"),/no-store/);
+  assert.match(await page.text(),/AL13/);
+  await post("/logout","",cookie);
+  assert.match(await (await get("/",cookie)).text(),/Вход владельца/);
+  const next = (await post("/login",key)).headers.get("set-cookie").split(";")[0];
+  db.exec("UPDATE panel_sessions SET expires=0");
+  assert.match(await (await get("/usage",next)).text(),/Вход владельца/);
+  assert.equal(reads,1);
+});
+
+test("Квота сбрасывается по UTC и не показывает отрицательный остаток", async () => {
+  const env={OAUTH_KV:{get:async()=>({at:"2026-12-13T23:00:00Z",used:100001})}};
+  assert.match(await quota(env,new Date("2026-12-13T23:30:00Z")),/value="0".*max="100000"/);
+  assert.doesNotMatch(await quota(env,new Date("2026-12-14T00:00:00Z")),/<progress/);
+});
+
+test("WebSocket привязан к устройству, повтор результата не меняет статистику", async () => {
+  const {h, db} = setup();
+  const socket = {send: value => {if (value !== "ready") socket.reply = JSON.parse(value).response;},
+    close: code => {socket.code = code;}};
+  h.ctx.getTags = () => ["ar"];
+  h.ctx.getWebSockets = id => id === "ar" ? [socket] : [];
+  const send = (path, body) => h.webSocketMessage(socket, JSON.stringify({seq:1,path,body}));
+  await send("/agent/poll",{rttMs:150,device:"al13"});
+  await assert.rejects(h.queue("ar","mouse_click",{capture_after_ms:1}), /обновите/);
+  const id = await h.queue("ar","git_version",{});
+  await send("/agent/poll",{rttMs:130});
+  assert.equal(socket.reply.job.id,id);
+  await send("/agent/finish",{id,result,executionMs:0});
+  assert.equal(socket.reply.ok,true);
+  await h.finish("ar",id,result,400);
+  const rows = await h.list(true);
+  const ar = rows.find(row=>row.device==="ar");
+  assert.equal(ar.ws,true);
+  assert.equal(ar.count,1);
+  assert.equal(ar.last.execution,0);
+  assert.equal(ar.average,ar.p95);
+  assert.equal(ar.rtt,130);
+  assert.equal(rows.find(row=>row.device==="al13").count,0);
+  db.exec("UPDATE timings SET finished=1");
+  assert.equal((await h.dashboard()).find(row=>row.device==="ar").count,0);
+  await send("/agent/other",{});
+  assert.equal(socket.code,1008);
+});
+
+test("Снимок отдельно запрашивается только после успешного действия", async () => {
+  const {withCapture} = await import("../agent/jobs.mjs");
+  const {validate} = await import("../worker/tool-catalog.mjs");
+  const job = {tool:"mouse_click",args:{x:1,y:2,capture_after_ms:0}};
+  validate(job.tool, job.args);
+  assert.throws(()=>validate(job.tool,{...job.args,capture_after_ms:3001}));
+  const calls = [];
+  const combined = await withCapture(job, async j => { calls.push(j.tool);return result; });
+  assert.equal(combined.content.length,2);
+  assert.deepEqual(calls,["mouse_click","take_screenshot"]);
+  const failed = await withCapture(job, async j => {calls.push(j.tool);return {...result,isError:true};});
+  assert.equal(failed.isError,true);
+  assert.equal(calls.length,3);
+  const denied = await withCapture(job, async j => ({...result,isError:j.tool==="take_screenshot"}));
+  assert.match(denied.content.at(-1).text,/Не повторяйте/);
+});

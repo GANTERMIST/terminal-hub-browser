@@ -69,6 +69,12 @@ const extras = {
     timeout_ms: int(1000, 3_600_000),
   },
 };
+for (const name of ["mouse_click", "mouse_scroll", "keyboard_keys", "keyboard_text", "open_url"]) {
+  extras[name].capture_after_ms = {
+    ...int(0, 3000),
+    description: "После успешного действия подождать указанное число миллисекунд и запросить снимок с отдельной проверкой разрешения.",
+  };
+}
 const required = {
   clipboard_write:["text"],window_focus:["pid"],
   open_url: ["url"],

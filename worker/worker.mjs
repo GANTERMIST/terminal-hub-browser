@@ -1,27 +1,14 @@
 import { json, hub } from "./http.mjs";
 import { execute, toolError } from "./commands.mjs";
 import { mcpHandler } from "./mcp.mjs";
+import { valid } from "./auth.mjs";
 import { panel } from "./panel.mjs";
-import { usagePage } from "./usage.mjs";
 import { policy } from "../policy.mjs";
 import { devices, secretName } from "../devices.mjs";
 export { TerminalHub } from "./queue.mjs";
 import { OAuthProvider } from "@cloudflare/workers-oauth-provider";
 import project from "../agent/project.json" with { type: "json" };
 
-async function hash(s) {
-  return Array.from(
-    new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s))),
-    (x) => x.toString(16).padStart(2, "0")
-  ).join("");
-}
-async function valid(s, h) {
-  if (typeof s !== "string" || !/^[a-f0-9]{64}$/.test(s) || typeof h !== "string" || !/^[a-f0-9]{64}$/.test(h)) return false;
-  const x = await hash(s);
-  let z = 0;
-  for (let i = 0; i < 64; i++) z |= x.charCodeAt(i) ^ h.charCodeAt(i);
-  return z === 0;
-}
 function bearer(req) {
   return req.headers.get("authorization")?.match(/^Bearer ([a-f0-9]{64})$/)?.[1] ?? "";
 }
@@ -29,8 +16,7 @@ const esc = (v) => String(v).replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt(0) +
 const defaultHandler = {
   async fetch(req, env) {
     const path = new URL(req.url).pathname;
-    if (path === "/" || path === "/usage") return usagePage(req, env);
-    if (path === "/dashboard" && req.method==="GET") return panel();
+    if (["/", "/dashboard", "/usage", "/login", "/logout"].includes(path)) return panel(req, env);
     if (path === "/health") return json({ service: "terminal-hub", status: "ok" });
     if (["/agent/events","/agent/poll","/agent/finish","/agent/progress"].includes(path)) {
       if (req.method !== (path.endsWith("events")?"GET":"POST")) return json({ error: "method" }, 405);
@@ -52,7 +38,7 @@ const defaultHandler = {
       }
       if (path.endsWith("progress")) return json({ok:await hub(env).progress(id,b.id,b.preview)});
       if (path.endsWith("poll")) return json({ job: await hub(env).poll(id, b.busy === true, b.admin,b) });
-      return json({ ok: await hub(env).finish(id, b.id, b.result) });
+      return json({ ok: await hub(env).finish(id, b.id, b.result, b.executionMs) });
     }
     if (path === "/owner-check" && req.method === "POST") {
       if (!(await valid(bearer(req), env.OWNER_HASH))) return json({ error: "unauthorized" }, 401);

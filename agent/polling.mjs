@@ -20,14 +20,16 @@ export async function pollForever({
   let activeJob, activeJobId = null;
   const jobSession = randomUUID();
   let connected = false;
-  let failures = 0;
+  let failures = 0, rttMs;
   console.log(new Date().toISOString(), "Starting", device, "logging=v3");
   while (true) {
     let code;
-    const info = { busy: Boolean(activeJob), paused: await readPause(), admin: ADMIN_PROTOCOL, build, jobSession, activeJobId };
+    const info = { rttMs, capture: true, busy: Boolean(activeJob), paused: await readPause(), admin: ADMIN_PROTOCOL, build, jobSession, activeJobId };
     try {
       await events.connect();
+      const start = performance.now();
       const { job } = await post("/agent/poll", info);
+      rttMs = Math.round(performance.now() - start);
       if (!connected)
         console.log(new Date().toISOString(), "Connected", device, "failed_polls=" + failures);
       connected = true;
@@ -39,6 +41,7 @@ export async function pollForever({
         }).finally(() => {
           activeJob = undefined;
           activeJobId = null;
+          events.wake?.();
         });
       }
     } catch (error) {

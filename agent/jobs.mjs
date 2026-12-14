@@ -55,13 +55,13 @@ export function createJobRunner(post) {
     }
   }
 
-  async function report(id, result) {
+  async function report(id, result, executionMs) {
     // Повторно отправляется только результат уже выполненного задания.
     try {
-      if (!(await post("/agent/finish", { id, result })).ok) throw Error("Result rejected");
+      if (!(await post("/agent/finish", { id, result, executionMs })).ok) throw Error("Result rejected");
     } catch {
       await delay(1_200);
-      if (!(await post("/agent/finish", { id, result })).ok) throw Error("Result rejected");
+      if (!(await post("/agent/finish", { id, result, executionMs })).ok) throw Error("Result rejected");
     }
   }
 
@@ -71,14 +71,14 @@ export function createJobRunner(post) {
     console.log(new Date().toISOString(), eventName(job), "started", id);
     let result;
     try {
-      result = await execute(job);
+      result = await withCapture(job, execute);
       if (JSON.stringify(result).length > 1_450_000) throw new Error("Result too large");
     } catch (error) {
       result = { ...textResult(String(error.message ?? error).slice(0, 350)), isError: true };
     }
 
     try {
-      await report(job.id, result);
+      await report(job.id, result, Date.now() - started);
       console.log(
         new Date().toISOString(),
         eventName(job),
@@ -93,4 +93,20 @@ export function createJobRunner(post) {
   }
 
   return run;
+}
+
+export async function withCapture(job, execute) {
+  if (!Object.hasOwn(job.args, "capture_after_ms")) return execute(job);
+  const { capture_after_ms: wait, ...args } = job.args;
+  if (!["mouse_click", "mouse_scroll", "keyboard_keys", "keyboard_text", "open_url"].includes(job.tool)
+      || !Number.isInteger(wait) || wait < 0 || wait > 3000 || !toolAllowed("take_screenshot", {}))
+    throw Error("Снимок после действия недоступен");
+  const action = await execute({...job, args});
+  if (action.isError) return action;
+  await delay(wait);
+  try {
+    const shot = await execute({id:job.id, tool:"take_screenshot", args:{}});
+    if (!shot.isError) return {...action, content: [...action.content, ...shot.content]};
+  } catch {}
+  return {...action, content: [...action.content, {type:"text", text:"Действие выполнено. Снимок недоступен. Не повторяйте действие."}]};
 }

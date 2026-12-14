@@ -1,3 +1,4 @@
+import { parseConfig } from "../worker/read-config.mjs";
 import {readFile, writeFile} from "node:fs/promises";
 import {validateProject} from "./prepare.mjs";
 import {deviceRegistry} from "../devices.mjs";
@@ -32,10 +33,7 @@ if(process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url))
   const values=sources.map((source,index)=>{
     const text=source.replace(/^\uFEFF/,"");
     if(index!==2) return JSON.parse(text);
-    // Keep quoted strings intact when stripping JSONC comments and trailing commas.
-    const stringOrComment=/"(?:\\.|[^"\\])*"|\/\/[^\r\n]*|\/\*[\s\S]*?\*\//g;
-    const clean=text.replace(stringOrComment,m=>m[0]==='"'?m:" ");
-    return JSON.parse(clean.replace(/"(?:\\.|[^"\\])*"|,(?=\s*[}\]])/g,m=>m===","?"":m));
+    return parseConfig(text);
   });
   const output=configure(...values,process.argv.slice(2));
   try{

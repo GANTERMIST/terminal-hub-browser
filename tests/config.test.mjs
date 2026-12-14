@@ -46,7 +46,7 @@ test("configure command reads the real Wrangler template in an isolated fork",as
   const dir=await mkdtemp(join(tmpdir(),"hub-fork-"));
   t.after(()=>rm(dir,{recursive:true,force:true}));
   for(const name of ["worker","agent","scripts"])await mkdir(join(dir,name));
-  for(const path of ["scripts/configure.mjs","scripts/prepare.mjs","agent/project.json",
+  for(const path of ["worker/read-config.mjs","scripts/configure.mjs","scripts/prepare.mjs","agent/project.json",
       "policy.mjs","devices.mjs","permissions.json","worker/wrangler.jsonc"])
     await copyFile(new URL("../"+path,import.meta.url),join(dir,path));
   execFileSync(process.execPath,["scripts/configure.mjs","sample/fork",

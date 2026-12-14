@@ -30,11 +30,13 @@ if (process.platform === "win32") {
   });
 }
 
-const post = createPost(url, headers, project.timing);
+const http = createPost(url, headers, project.timing);
+const events = wakeChannel(url, headers);
+const post = async (path, body) => (await events.request(path, body)) ?? http(path, body);
 await pollForever({
   device,
   post,
-  events: wakeChannel(url, headers),
+  events,
   run: createJobRunner(post),
   timing: project.timing,
 });
