@@ -24,6 +24,21 @@ _delay = _policy["desktopAutoApproveMs"]
 if _delay is not None and (type(_delay) is not int or _delay < 0):
     raise ValueError("Недопустимая задержка подтверждения")
 AUTO_APPROVE_AFTER = math.inf if _delay is None else _delay / 1000
+RESOURCE_DESCRIPTION = "Загрузка CPU, GPU и памяти"
+_resource_delay = _policy.get("resourceMonitorAutoApproveMs")
+RESOURCE_APPROVE_AFTER = (_resource_delay / 1000
+                          if type(_resource_delay) is int and 3000 <= _resource_delay <= 10000
+                          and "resource_monitor" in _policy.get("actions", []) else math.inf)
+
+
+def timer_scope():
+    scopes = []
+    if math.isfinite(RESOURCE_APPROVE_AFTER):
+        scopes.append(f"сводка CPU, GPU и памяти (задержка {RESOURCE_APPROVE_AFTER:g} с)")
+    if math.isfinite(AUTO_APPROVE_AFTER):
+        scopes.append("действия рабочего стола и интеграции без обязательного подтверждения")
+    return ", ".join(scopes)
+
 
 # Фокус возвращается только при явном подтверждении текущего запроса.
 _USER32 = ctypes.WinDLL("user32", use_last_error=True)
@@ -85,7 +100,7 @@ def available():
     return bool(ctypes.windll.kernel32.WaitNamedPipeW(ctypes.c_wchar_p(PIPE), 200))
 
 
-def confirm(description, target=None, manual=False):
+def confirm(description, target=None, manual=False, *, scope=None):
     if not isinstance(description, str) or not description or len(description) > 9000:
         return False
     issued = time.monotonic()
@@ -96,12 +111,14 @@ def confirm(description, target=None, manual=False):
         with Client(PIPE, family="AF_PIPE", authkey=read_key()) as conn:
             conn.send_bytes(json.dumps({"issued": issued, "deadline": deadline,
                                         "description": description,
-                                        "target": target, "manual": manual}).encode("utf-8"))
+                                        "target": target, "manual": manual, "scope": scope}).encode("utf-8"))
             remaining = deadline - time.monotonic()
             if remaining <= 0 or not conn.poll(remaining):
                 return False
             reply = conn.recv_bytes(16)
-            return reply == b"yes" and time.monotonic() < deadline
+            # Консоли без поддержки отдельной сводки не могут подтвердить этот запрос.
+            expected = b"resources_yes" if scope == "resource_monitor" else b"yes"
+            return reply == expected and time.monotonic() < deadline
     except Exception:
         return False
 
@@ -111,6 +128,11 @@ def request_valid(req):
         a, b = req["issued"], req["deadline"]
         s = req["description"]
         target = req.get("target")
+        if req.get("scope") is not None:
+            if (req["scope"] != "resource_monitor" or s != RESOURCE_DESCRIPTION
+                    or req["manual"] is not False or req["target"] is not None
+                    or set(req) != {"issued", "deadline", "description", "manual", "target", "scope"}):
+                return False
         now = time.monotonic()
         return (type(a) in (int, float) and type(b) in (int, float)
                 and math.isfinite(a) and math.isfinite(b)
@@ -145,7 +167,8 @@ def serve(listener, requests):
                     continue
                 done.wait(max(0, req["deadline"] - time.monotonic()))
                 accepted = done.is_set() and item["accepted"] and time.monotonic() < req["deadline"]
-                conn.send_bytes(b"yes" if accepted else b"no")
+                yes = b"resources_yes" if req.get("scope") == "resource_monitor" else b"yes"
+                conn.send_bytes(yes if accepted else b"no")
         except (OSError, EOFError, ValueError, TypeError):
             continue
         except Exception as e:
@@ -180,7 +203,8 @@ def revoked():
 
 def show_scope(in_request=False):
     remaining = max(0, math.ceil(full_until - time.monotonic()))
-    if not math.isfinite(AUTO_APPROVE_AFTER):
+    scope = timer_scope()
+    if not scope:
         print("Профиль требует ручного подтверждения. Таймер отключён.", flush=True)
     elif remaining:
         minutes, seconds = divmod(remaining, 60)
@@ -188,17 +212,19 @@ def show_scope(in_request=False):
         print("1 или Ctrl+Alt+F9 — отозвать временное согласие.", flush=True)
     else:
         print("Таймер выключен.", flush=True)
-    if math.isfinite(AUTO_APPROVE_AFTER) and not in_request:
-        print("Вне запроса нажмите 2 / 3 / 4 / 5 и Enter для таймера на 5 ч / 15 мин / 1 ч / 3 ч.", flush=True)
-    print("PowerShell и переключение окна требуют согласия на каждый запрос.", flush=True)
-    print("2 + Enter или Y разрешает только показанное действие. N или Esc — отказать.", flush=True)
+    if scope:
+        print(f"Область автоподтверждения — {scope}.", flush=True)
+    if scope and not in_request:
+        print("Вне запроса 2 + Enter включает таймер на 5 часов. 3 / 4 / 5 и Enter — на 15 мин / 1 ч / 3 ч.", flush=True)
+    print("Команды PowerShell и переключение окна требуют согласия на каждый запрос.", flush=True)
+    print("Во время запроса 2 + Enter или Y разрешает только показанное действие. N или Esc — отказать.", flush=True)
     print("Разовое согласие не переносится на другие запросы или чаты. ? — показать режим.", flush=True)
 
 def mode(full=False):
     global full_until, pending_until, warned
     warned = False
     pending_until = 0
-    automatic = math.isfinite(AUTO_APPROVE_AFTER)
+    automatic = bool(timer_scope())
     full_until = time.monotonic() + duration if full and automatic else 0
     label = ("Автоподтверждение до " + time.strftime("%H:%M:%S", time.localtime(time.time()+duration))) if full_until else "Ручное подтверждение"
     ctypes.windll.kernel32.SetConsoleTitleW("Terminal Hub - local confirmations | " + label)
@@ -242,13 +268,13 @@ def controls():
         elif k == "1":
             mode()
         elif k in ("2","3","4","5"):
-            if not math.isfinite(AUTO_APPROVE_AFTER):
+            if not timer_scope():
                 pending_until = 0
                 print("Запроса нет. Таймер отключён профилем. Дождитесь показа действия. ? — показать режим.", flush=True)
                 continue
             duration = {"2":18000,"3":900,"4":3600,"5":10800}[k]
             pending_until = time.monotonic() + ENTER_WINDOW
-            print(f"Включить автоподтверждение на {duration//60} мин для разрешённых профилем действий? "
+            print(f"Включить автоподтверждение на {duration//60} мин? Область действия — {timer_scope()}. "
                   "Таймер общий для подключений к этой консоли. PowerShell и смена фокуса требуют отдельного согласия. Enter — да, Esc — отмена.", flush=True)
         elif k == "\r" and time.monotonic() < pending_until:
             mode(True)
@@ -271,7 +297,9 @@ def ask(item):
     print("ЗАПРОС ПОДТВЕРЖДЕНИЯ", flush=True)
     for line in req["description"].split("\n"):
         print("  " + safe_text(line), flush=True)
-    delay = AUTO_APPROVE_AFTER if not req.get("manual", True) and time.monotonic() < full_until else math.inf
+    delay = math.inf
+    if req.get("manual") is False and time.monotonic() < full_until:
+        delay = RESOURCE_APPROVE_AFTER if req.get("scope") == "resource_monitor" else AUTO_APPROVE_AFTER
     if math.isinf(delay):
         if req.get("manual", True):
             print("Для этого действия всегда нужно отдельное согласие, даже при включённом таймере.", flush=True)
@@ -335,7 +363,7 @@ def ask(item):
             focus_warning = True
             print("Фокус изменился. Подтвердите вручную через 2 + Enter или Y.", flush=True)
         if time.monotonic() >= auto_at and time.monotonic() < full_until:
-            reason = "full"
+            reason = "resources" if req.get("scope") == "resource_monitor" else "full"
             accepted = True
             break
         time.sleep(0.01)
@@ -348,7 +376,7 @@ def ask(item):
     item["done"].set()
     audit("approval=" + ("allowed" if item["accepted"] else "blocked") + " reason=" + reason)
     if item["accepted"]:
-        outcome = "РАЗРЕШЕНО ПО ТАЙМЕРУ" if reason == "full" else "РАЗРЕШЕНО ОДИН РАЗ"
+        outcome = "РАЗРЕШЕНО ПО ТАЙМЕРУ" if reason in ("full", "resources") else "РАЗРЕШЕНО ОДИН РАЗ"
     elif time.monotonic() >= req["deadline"]:
         outcome = "СРОК ЗАПРОСА ИСТЁК"
     elif reason == "revoked":

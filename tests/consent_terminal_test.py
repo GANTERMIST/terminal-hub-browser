@@ -8,6 +8,8 @@ from unittest.mock import MagicMock, Mock, patch
 
 
 SOURCE = Path(__file__).resolve().parents[1] / "agent" / "consent_terminal.py"
+RESOURCE_REQUEST = dict(scope="resource_monitor", manual=False, target=None,
+                        description="Загрузка CPU, GPU и памяти")
 
 
 class ConsentTerminalTest(unittest.TestCase):
@@ -42,17 +44,92 @@ class ConsentTerminalTest(unittest.TestCase):
         self.keys.extend((self.ms, key) for key in keys)
         self.console.controls()
 
-    def ask(self, keys="", *, manual=True, target=None, wait_ms=1000, first_after=10, enter_after=10):
+    def ask(self, keys="", *, manual=True, target=None, wait_ms=1000, first_after=10, enter_after=10,
+            fields=None):
         # Первое нажатие приходит только после очистки очереди и показа запроса.
         now = self.console.time.monotonic()
-        req = dict(description="Запрос", manual=manual, target=target,
-                   issued=now, deadline=now + wait_ms / 1000)
+        if fields is None:
+            fields = dict(description="Запрос", manual=manual, target=target)
+        req = dict(fields, issued=now, deadline=now + wait_ms / 1000)
         item = dict(request=req, accepted=False, done=Mock())
         self.keys.extend((self.ms + first_after + (enter_after if k == "\r" else 0), k) for k in keys)
         self.console.ask(item)
         item["done"].set.assert_called_once_with()
         self.console._USER32.SetForegroundWindow.assert_not_called()
         return item["accepted"]
+
+    def ask_resources(self, keys="", **updates):
+        return self.ask(keys, fields=RESOURCE_REQUEST | updates, wait_ms=3500)
+
+    def test_resources_require_local_timer_and_wait_three_seconds(self):
+        c = self.console
+        self.assertEqual(c.RESOURCE_APPROVE_AFTER, math.inf)
+        c.RESOURCE_APPROVE_AFTER = 3
+        self.assertFalse(self.ask_resources())
+        self.controls("2\r")
+        end = c.time.monotonic() + 18000
+        self.assertEqual(c.full_until, end)
+        start = self.ms
+        self.assertTrue(self.ask_resources())
+        self.assertEqual(self.ms - start, 3000)
+        self.assertTrue(self.ask_resources())
+        self.assertEqual(c.full_until, end)
+
+    def test_resource_timer_does_not_cover_other_requests(self):
+        c = self.console
+        c.RESOURCE_APPROVE_AFTER = 3
+        self.controls("2\r")
+        self.assertFalse(self.ask(manual=False, wait_ms=3500))
+        self.assertFalse(self.ask(manual=True, wait_ms=3500))
+        for field in RESOURCE_REQUEST:
+            with self.subTest(missing=field):
+                incomplete = RESOURCE_REQUEST.copy()
+                del incomplete[field]
+                self.assertFalse(self.ask(fields=incomplete, wait_ms=3500))
+        for changes in (dict(scope="window_focus"), dict(description="Другая операция"),
+                        dict(manual=True), dict(manual=0), dict(target=222)):
+            with self.subTest(changes=changes):
+                self.assertFalse(self.ask_resources(**changes))
+        self.assertTrue(self.ask_resources())
+        c.restore_after_explicit_confirmation.assert_not_called()
+
+    def test_resource_denial_and_help_cancel_one_countdown(self):
+        self.console.RESOURCE_APPROVE_AFTER = 3
+        self.controls("2\r")
+        for key in ("N", "\x1b", "?", "2"):
+            with self.subTest(key=key):
+                self.assertFalse(self.ask_resources(key))
+        self.assertTrue(self.ask_resources())
+
+    def test_resource_timer_revocation_stops_pending_and_future_requests(self):
+        c = self.console
+        c.RESOURCE_APPROVE_AFTER = 3
+        self.controls("2\r")
+        self.assertFalse(self.ask_resources("1"))
+        self.assertFalse(c.full_until)
+        self.assertFalse(self.ask_resources())
+        self.controls("2\r")
+        revoke_at = self.ms + 2990
+        c.revoked.side_effect = lambda: self.ms >= revoke_at
+        self.assertFalse(self.ask_resources())
+        self.assertFalse(c.full_until)
+
+    def test_resource_timer_respects_both_deadlines(self):
+        c = self.console
+        c.RESOURCE_APPROVE_AFTER = 3
+        self.controls("2\r")
+        self.assertFalse(self.ask(fields=RESOURCE_REQUEST, wait_ms=3000))
+        self.advance(c.full_until - c.time.monotonic() - 2)
+        self.assertFalse(self.ask_resources())
+        self.assertFalse(c.full_until)
+        self.assertFalse(self.ask_resources())
+
+    def test_legacy_desktop_timer_cannot_approve_resource_monitor(self):
+        c = self.console
+        c.AUTO_APPROVE_AFTER = 0.1
+        self.controls("2\r")
+        self.assertFalse(self.ask_resources())
+        self.assertTrue(self.ask(manual=False))
 
     def test_help_in_manual_profile_does_not_arm_future_requests(self):
         self.controls("?2?\r")

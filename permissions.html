@@ -44,6 +44,8 @@ function validate(v){
  for(const k of listFields)list(v[k],k);
  if(!v.localTools||typeof v.localTools!=="object"||Array.isArray(v.localTools))fail("localTools");
  for(const [k,a] of Object.entries(v.localTools)){if(!k.trim())fail("localTools");list(a,k)}
+ const delay=v.resourceMonitorAutoApproveMs;
+ if(delay!=null&&(!Number.isSafeInteger(delay)||delay<3000||delay>10000))fail("resourceMonitorAutoApproveMs");
  if(typeof v.rememberWorkspace!=="boolean")fail("rememberWorkspace");
  for(const k of ["maxTextBytes","maxImageBytes","desktopAutoApproveMs"]){if(k==="desktopAutoApproveMs"&&v[k]===null)continue;if(!Number.isSafeInteger(v[k])||v[k]<0)fail(k)}
  return v;
@@ -91,7 +93,15 @@ function render(){
  const [,title,desc]=sections.find(s=>s[0]===section);$("#title").textContent=title;$("#desc").textContent=desc;
  if(section==="devices"){list("devices","Зарегистрированные устройства",true);list("hubTools","Команды хаба",true);}
  if(section==="diagnostics")list("diagnostics","Системные сведения",true);
- if(section==="actions"){list("actions","Действия агента",true);const b=panel("Локальное подтверждение");const l=el("label","","formrow");l.append(el("span","Способ подтверждения"));const select=el("select","","field");for(const text of ["Вручную","Автоматически после задержки"])select.add(new Option(text));select.selectedIndex=model.desktopAutoApproveMs===null?0:1;select.onchange=()=>{model.desktopAutoApproveMs=select.selectedIndex===0?null:catalog.desktopAutoApproveMs;bad.delete("desktopAutoApproveMs");render();update()};l.append(select);b.append(l);if(model.desktopAutoApproveMs!==null)number(b,"Задержка, мс","desktopAutoApproveMs");}
+ if(section==="actions"){list("actions","Действия агента",true);const b=panel("Локальное подтверждение");const l=el("label","","formrow");l.append(el("span","Подтверждение действий рабочего стола"));const select=el("select","","field");for(const text of ["Вручную","Автоматически после задержки"])select.add(new Option(text));select.selectedIndex=model.desktopAutoApproveMs===null?0:1;select.onchange=()=>{model.desktopAutoApproveMs=select.selectedIndex===0?null:catalog.desktopAutoApproveMs;bad.delete("desktopAutoApproveMs");render();update()};l.append(select);b.append(l);if(model.desktopAutoApproveMs!==null)number(b,"Задержка, мс","desktopAutoApproveMs");
+ const line=el("label","","formrow"), timer=el("select","","field");
+ line.append(el("span","Таймер сводки CPU, GPU и памяти"));
+ timer.add(new Option("Только вручную",""));
+ const current=model.resourceMonitorAutoApproveMs;
+ for(const ms of new Set([3000,5000,10000,...(current==null?[]:[current])]))timer.add(new Option("Задержка "+ms/1000+" с",String(ms)));
+ timer.value=String(current??"");timer.onchange=()=>{model.resourceMonitorAutoApproveMs=timer.value?Number(timer.value):null;update()};
+ line.append(timer);b.append(line,el("p","Для сводки требуется разрешение resource_monitor. После перезапуска включите таймер в консоли вне запроса. Он действует для всех подключений в пределах выбранных настроек."));
+ }
  if(section==="localTools"){for(const src of Object.keys(model.localTools))list("localTools",src,true,src);list("blockedCommands","Запрещённые команды PowerShell (точное совпадение)",true);const b=panel("Новый источник MCP"),form=el("form","","add"),input=el("input","","field");input.placeholder="Имя настроенного источника";input.setAttribute("aria-label",input.placeholder);form.append(input,el("button","Добавить источник","btn"));form.onsubmit=e=>{e.preventDefault();const k=input.value.trim();if(!k||Object.hasOwn(model.localTools,k))return;Object.defineProperty(model.localTools,k,{value:[],enumerable:true,writable:true,configurable:true});render();update()};b.append(form)}
  if(section==="files"){const box=panel("Рабочая папка");toggle(box,"Запоминать разрешение для папки","rememberWorkspace");number(box,"Предел чтения текста, байты","maxTextBytes");number(box,"Предел чтения изображений, байты","maxImageBytes");list("textFileExtensions","Расширения для записи и патчей",true)}
  if(section==="owner"){list("ownerCheck","Команды проверки владельца",true);list("oauthRedirectHosts","Домены возврата OAuth",true)}

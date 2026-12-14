@@ -17,6 +17,7 @@ try {
   [IO.File]::WriteAllText("$stage\agent\local-mcp.json",'{}',$utf8)
   $policy = Get-Content -LiteralPath "$src\permissions.json" -Raw -Encoding UTF8 | ConvertFrom-Json
   $policy.desktopAutoApproveMs = $null
+  $policy.PSObject.Properties.Remove('resourceMonitorAutoApproveMs')
   $policy.rememberWorkspace = $false
   $policy.localTools = [pscustomobject]@{}
   $policy.hubTools = @('list_devices')

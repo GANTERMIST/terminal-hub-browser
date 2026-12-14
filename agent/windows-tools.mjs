@@ -12,10 +12,16 @@ const specs={
   list_processes:["Список процессов",{},"Get-Process | Select-Object -First 500 Id,ProcessName,WorkingSet64"],
   resource_monitor:["Загрузка CPU, GPU и памяти",{},"$os=Get-CimInstance Win32_OperatingSystem; $gpu=Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine -ErrorAction SilentlyContinue; [pscustomobject]@{cpu=(Get-CimInstance Win32_Processor|Measure-Object LoadPercentage -Average).Average;gpuMaxEngine=($gpu|Measure-Object UtilizationPercentage -Maximum).Maximum;freeKiB=$os.FreePhysicalMemory;totalKiB=$os.TotalVisibleMemorySize}"]
 };
-export function attachWindows(tool,desktop,env){
+export function attachWindows(tool,desktop,env,resourceMonitorAutoApproveMs=null){
+  const resourceTimer = Number.isInteger(resourceMonitorAutoApproveMs)
+    && resourceMonitorAutoApproveMs >= 3000 && resourceMonitorAutoApproveMs <= 10000;
   for(const [name,[description,schema,script]] of Object.entries(specs)){
     tool(name,description,schema,async args=>{
-      await desktop("approve_manual",{},description+(args.pid?" PID "+args.pid:"")+(args.text?"\n"+args.text:""));
+      // Только фиксированная сводка без параметров может использовать отдельный таймер.
+      const summary = resourceTimer && name === "resource_monitor" && Object.keys(schema).length === 0
+        && Object.getPrototypeOf(args) === Object.prototype && Reflect.ownKeys(args).length === 0;
+      if (summary) await desktop("approve_resources", {}, description);
+      else await desktop("approve_manual",{},description+(args.pid?" PID "+args.pid:"")+(args.text?"\n"+args.text:""));
       const {stdout}=await run(join(env.SystemRoot,"System32","WindowsPowerShell","v1.0","powershell.exe"),
         ["-NoProfile","-NonInteractive","-Command","[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);$ErrorActionPreference='Stop'; & {"+script+"} | ConvertTo-Json -Compress"],
         {env:{...env,HUB_PID:String(args.pid??""),HUB_CLIP:args.text??""},windowsHide:true,timeout:12000,maxBuffer:131072});

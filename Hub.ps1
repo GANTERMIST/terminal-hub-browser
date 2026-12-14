@@ -21,7 +21,7 @@ function Stop-HubInstance($Task,[string[]]$Directories,[string]$File){
       $live=Get-Process -Id $proc.ProcessId -ErrorAction SilentlyContinue
       if($live -and [Math]::Abs(($live.StartTime-$proc.CreationDate).TotalMilliseconds) -lt 50){
         $live.Kill()
-        if(!$live.WaitForExit(5000)){throw "Не удалось остановить $File."}
+        if(!$live.WaitForExit(15000)){throw "Не удалось остановить $File."}
       }
     }
   }
@@ -30,10 +30,32 @@ function Stop-HubInstance($Task,[string[]]$Directories,[string]$File){
 function Wait-HubReady($Device,$Since,$ConsoleName){
   $log=Join-Path $env:LOCALAPPDATA 'TerminalHub\agent.log'
   $pattern='^(\S+) Connected '+[regex]::Escape($Device)+'(?:\s|$)'
+  $statusFile=Join-Path $env:LOCALAPPDATA 'TerminalHub/status.json'
+  $project=Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'agent/project.json') -Encoding UTF8 | ConvertFrom-Json
+  $expectedBuild="$($project.version).$($project.build)"
   $deadline=[DateTimeOffset]::UtcNow.AddSeconds(42)
   do {
     Start-Sleep -Milliseconds 700
     $lines=Get-Content -LiteralPath $log -Tail 35 -ErrorAction SilentlyContinue
+    # При блокировке журнала сверяем свежий ответ Worker и оба процесса новой установки.
+    if(!$lines){
+      try {
+        $s=Get-Content -Raw -LiteralPath $statusFile -ErrorAction Stop | ConvertFrom-Json
+        $now=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+        if($s.device -ceq $Device -and $s.build -ceq $expectedBuild -and $s.online -eq $true -and
+           $s.failedPolls -eq 0 -and $s.at -ge $Since.ToUnixTimeMilliseconds() -and $s.at -le $now -and
+           $now-$s.at -lt 15000 -and $s.pollSequence -gt 0){
+          $folder=Join-Path $PSScriptRoot 'agent'
+          $agent=@(Get-HubChild $folder 'hub-agent.mjs')
+          $console=@(Get-HubChild $folder 'consent_terminal.py')
+          if($agent.Count -eq 1 -and $console.Count -eq 1 -and
+             $agent[0].CreationDate.ToUniversalTime() -ge $Since.UtcDateTime -and
+             $console[0].CreationDate.ToUniversalTime() -ge $Since.UtcDateTime -and
+             (Get-ScheduledTask -TaskName $ConsoleName).State -eq 'Running' -and
+             (Get-ScheduledTask -TaskName 'Terminal Hub Agent').State -eq 'Running') {return}
+        }
+      } catch {continue}
+    }
     foreach($line in $lines){
       if($line -match $pattern -and [DateTimeOffset]::Parse($Matches[1]) -ge $Since){
         if((Get-ScheduledTask -TaskName $ConsoleName).State -eq 'Running' -and

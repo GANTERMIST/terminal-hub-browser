@@ -181,7 +181,7 @@ export function attach(server) {
       }
     );
   }
-  attachWindows(tool,desktop,safeEnv);
+  attachWindows(tool,desktop,safeEnv,policy.resourceMonitorAutoApproveMs);
   const admin = adminHandlers({
     approve: (description) => desktop("approve_manual", {}, description),
     env: safeEnv,
