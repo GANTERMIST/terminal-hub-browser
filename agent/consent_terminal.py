@@ -25,7 +25,7 @@ if _delay is not None and (type(_delay) is not int or _delay < 0):
     raise ValueError("Недопустимая задержка подтверждения")
 AUTO_APPROVE_AFTER = math.inf if _delay is None else _delay / 1000
 
-# Focus recovery is allowed only after an explicit local Y, never on timeout.
+# Фокус возвращается только при явном подтверждении текущего запроса.
 _USER32 = ctypes.WinDLL("user32", use_last_error=True)
 _USER32.GetForegroundWindow.restype = wintypes.HWND
 _USER32.IsWindow.argtypes = [wintypes.HWND]
@@ -57,7 +57,7 @@ def restore_after_explicit_confirmation(target):
         return True
     if not target or not _USER32.IsWindow(target) or not is_confirmation_window(current):
         return False
-    # Windows gives the foreground console permission to return focus after Y.
+    # Возвращаем фокус только из консоли в исходное окно.
     _USER32.SetForegroundWindow(target)
     # Do not force Windows focus policies or send input to another window.
     for _ in range(10):
@@ -169,6 +169,7 @@ def audit(event):
 
 warned = False
 duration = 18000
+ENTER_WINDOW = 8
 
 def revoked():
     flag = BASE / "revoke.flag"
@@ -181,15 +182,22 @@ def mode(full=False):
     global full_until, pending_until, warned
     warned = False
     pending_until = 0
-    full_until = time.monotonic() + duration if full else 0
-    label = ("ПОЛНЫЙ ДОСТУП до " + time.strftime("%H:%M:%S", time.localtime(time.time()+duration))) if full else "ОСТОРОЖНЫЙ"
+    automatic = math.isfinite(AUTO_APPROVE_AFTER)
+    full_until = time.monotonic() + duration if full and automatic else 0
+    label = ("Автоподтверждение до " + time.strftime("%H:%M:%S", time.localtime(time.time()+duration))) if full_until else "Ручное подтверждение"
     ctypes.windll.kernel32.SetConsoleTitleW("Terminal Hub - local confirmations | " + label)
-    print("\n" + label + " | 1 — осторожный | 2 / 3 / 4 / 5 + Enter — 5 ч / 15 мин / 1 ч / 3 ч. Ctrl+Alt+F9 — отозвать", flush=True)
-    audit(f"mode=full seconds={duration}" if full else "mode=cautious")
+    print("\n" + label, flush=True)
+    if automatic:
+        print("Без запроса: 2 / 3 / 4 / 5 + Enter — таймер на 5 ч / 15 мин / 1 ч / 3 ч. 1 или Ctrl+Alt+F9 — отозвать.", flush=True)
+        print("Административные операции и смена фокуса требуют отдельного согласия.", flush=True)
+    else:
+        print("Профиль запрещает автоподтверждение. Дождитесь запроса.", flush=True)
+    print("В запросе: 2 + Enter или Y — разрешить один раз. N или Esc — отказать.", flush=True)
+    audit(f"mode=full seconds={duration}" if full_until else "mode=cautious")
 
 def expired():
     mode()
-    print("Срок истёк. Продлить на 5 часов — 2 и Enter. Завершить — 1. Без ответа доступ останется отключён.", flush=True)
+    print("Срок автоподтверждения истёк.", flush=True)
     ctypes.windll.user32.MessageBeep(0x40)
 
 def controls():
@@ -219,9 +227,14 @@ def controls():
         elif k == "1":
             mode()
         elif k in ("2","3","4","5"):
+            if not math.isfinite(AUTO_APPROVE_AFTER):
+                pending_until = 0
+                print("Нет запроса. Для разового согласия нажмите 2 + Enter после показа действия.", flush=True)
+                continue
             duration = {"2":18000,"3":900,"4":3600,"5":10800}[k]
-            pending_until = time.monotonic()+8
-            print(f"Разрешить действия, включая PowerShell, без Y на {duration//60} мин? Enter — да, Esc — отмена.", flush=True)
+            pending_until = time.monotonic() + ENTER_WINDOW
+            print(f"Включить автоподтверждение на {duration//60} мин для разрешённых профилем действий? "
+                  "Административные операции и смена фокуса останутся ручными. Enter — да, Esc — отмена.", flush=True)
         elif k == "\r" and time.monotonic() < pending_until:
             mode(True)
         else:
@@ -239,19 +252,21 @@ def ask(item):
     if target is not None and (not _USER32.IsWindow(target) or is_confirmation_window(target)):
         item["done"].set()
         return
-    clear_keys()
     print("\n" + "-" * 56)
-    print("LOCAL APPROVAL REQUEST:", flush=True)
+    print("ЗАПРОС ПОДТВЕРЖДЕНИЯ", flush=True)
     for line in req["description"].split("\n"):
         print("  " + safe_text(line), flush=True)
-    delay = AUTO_APPROVE_AFTER if time.monotonic() < full_until else math.inf
+    delay = AUTO_APPROVE_AFTER if not req.get("manual", True) and time.monotonic() < full_until else math.inf
     if math.isinf(delay):
-        print("Manual approval required. Y to allow; N / Esc to deny.", flush=True)
+        print("Нужно ручное подтверждение.", flush=True)
     else:
-        print(f"Auto-approval in {delay * 1000:g} ms. Y to allow; N / Esc to deny.", flush=True)
+        print(f"Автоподтверждение через {delay * 1000:g} мс.", flush=True)
     if target is not None:
-        print("If focus changes, explicit Y is required; unrelated windows will not be focused.", flush=True)
+        print("Подтверждение может вернуть фокус из консоли в исходное окно.", flush=True)
+    clear_keys()
+    print("2 + Enter или Y — разрешить только этот запрос. N или Esc — отказать.", flush=True)
     accepted = False
+    confirm_until = 0
     auto_at = time.monotonic() + delay
     focus_warning = False
     while time.monotonic() < req["deadline"]:
@@ -259,37 +274,56 @@ def ask(item):
             mode()
             reason = "revoked"
             break
+        if confirm_until and time.monotonic() >= confirm_until:
+            confirm_until = 0
+            print("Время ввода истекло. Для подтверждения нажмите 2 + Enter заново.", flush=True)
         if msvcrt.kbhit():
             key = msvcrt.getwch()
             if key in ("\x00", "\xe0"):
                 msvcrt.getwch()
+                confirm_until = 0
                 continue
             if key == "1":
                 mode()
                 reason = "revoked"
                 break
-            if key.lower() == "y":
-                reason = "manual"
+            if key == "2":
+                auto_at = math.inf
+                confirm_until = min(time.monotonic() + ENTER_WINDOW, req["deadline"])
+                remaining = max(0, math.ceil(confirm_until - time.monotonic()))
+                print(f"Enter — разрешить один раз (осталось до {remaining} с). Esc — отказать.", flush=True)
+                continue
+            if key.lower() == "y" or (key == "\r" and time.monotonic() < confirm_until):
+                reason = "manual" if key.lower() == "y" else "manual_2_enter"
                 accepted = target is None or restore_after_explicit_confirmation(target)
+                if not accepted:
+                    reason = "focus_changed"
+                    print("Не удалось вернуть фокус исходному окну. Ввод отменён.", flush=True)
                 break
+            confirm_until = 0
             if key.lower() == "n" or key == "\x1b":
                 reason = "denied"
                 break
         if full_until and time.monotonic() >= full_until:
             expired()
+        if target is not None and not focus_warning and foreground_window() != target:
+            auto_at = math.inf
+            focus_warning = True
+            print("Фокус изменился. Подтвердите вручную через 2 + Enter или Y.", flush=True)
         if time.monotonic() >= auto_at and time.monotonic() < full_until:
-            if not focus_warning and (target is None or foreground_window() == target):
-                reason = "full"
-                accepted = True
-                break
-            if not focus_warning:
-                print("Focus changed. Waiting for explicit Y or N.", flush=True)
-                focus_warning = True
+            reason = "full"
+            accepted = True
+            break
         time.sleep(0.01)
+    if accepted and revoked():
+        mode()
+        accepted = False
+        reason = "revoked"
+    clear_keys()
     item["accepted"] = accepted and time.monotonic() < req["deadline"]
     item["done"].set()
     audit("approval=" + ("allowed" if item["accepted"] else "blocked") + " reason=" + reason)
-    print("APPROVED" if item["accepted"] else "DENIED / EXPIRED", flush=True)
+    print("РАЗРЕШЕНО" if item["accepted"] else "ОТКЛОНЕНО ИЛИ ИСТЁК СРОК", flush=True)
 
 
 def main():
@@ -308,7 +342,7 @@ def main():
         threading.Thread(target=serve, args=(listener, requests), daemon=True).start()
         clear_keys()
         mode()
-        print("Y — разрешить, N / Esc — отказать. Оставьте окно открытым.", flush=True)
+        print("Оставьте окно открытым.", flush=True)
         while True:
             controls()
             try:
