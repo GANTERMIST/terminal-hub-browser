@@ -9,50 +9,48 @@ import { build, category, eventName } from "./monitor.mjs";
 
 export function createJobRunner(post) {
   const diagnostics = new Set(policy.diagnostics);
-  let client;
+  let connecting;
+  async function connect() {
+    const client = new Client({ name: "terminal-hub-agent", version: build });
+    client.onclose = () => { connecting = undefined; };
+    await client.connect(new StdioClientTransport({
+      command: process.execPath,
+      args: [fileURLToPath(new URL("./server.mjs", import.meta.url))],
+      env: restrictedEnvironment(),
+      stderr: "ignore",
+    }));
+    return client;
+  }
 
   async function execute({ id, tool, args }) {
     if (!toolAllowed(tool, args) || !args || typeof args !== "object" || Array.isArray(args))
       throw new Error("Unknown tool");
 
-    try {
-      if (!client) {
-        client = new Client({ name: "terminal-hub-agent", version: build });
-        await client.connect(
-          new StdioClientTransport({
-            command: process.execPath,
-            args: [fileURLToPath(new URL("./server.mjs", import.meta.url))],
-            env: restrictedEnvironment(),
-            stderr: "ignore",
-          }),
-        );
-      }
-      let timeout = 45_000;
-      if (tool === "call_local_mcp") timeout = (args.timeout_ms ?? 3_600_000) + 60_000;
-      if (tool === "powershell_run") timeout = (args.timeout_ms ?? DEFAULT_TIMEOUT) + 45_000;
-      return await client.callTool(
-        {
-          name: tool,
-          arguments: diagnostics.has(tool) ? args : { ...args, device: "local" },
-        },
-        undefined,
-        {
-          timeout,
-          ...(tool === "powershell_run"
-            ? {
-                onprogress: ({ message }) => {
-                  if (typeof message === "string")
-                    void post("/agent/progress", { id, preview: message.slice(-2048) }).catch(() => {});
-                },
-              }
-            : {}),
-        },
-      );
-    } catch (error) {
-      await client?.close().catch(() => {});
-      client = undefined;
+    const client = await (connecting ??= connect().catch(error => {
+      connecting = undefined;
       throw error;
-    }
+    }));
+    let timeout = 45_000;
+    if (tool === "call_local_mcp") timeout = (args.timeout_ms ?? 3_600_000) + 150_000;
+    if (tool === "powershell_run") timeout = (args.timeout_ms ?? DEFAULT_TIMEOUT) + 150_000;
+    return await client.callTool(
+      {
+        name: tool,
+        arguments: diagnostics.has(tool) ? args : { ...args, device: "local" },
+      },
+      undefined,
+      {
+        timeout,
+        ...(tool === "powershell_run"
+          ? {
+              onprogress: ({ message }) => {
+                if (typeof message === "string")
+                  void post("/agent/progress", { id, preview: message.slice(-2048) }).catch(() => {});
+              },
+            }
+          : {}),
+      },
+    );
   }
 
   async function report(id, result, executionMs) {

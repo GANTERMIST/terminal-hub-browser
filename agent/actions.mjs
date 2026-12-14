@@ -41,7 +41,15 @@ const device = z
 const safeEnv = restrictedEnvironment();
 const localHelper = fileURLToPath(new URL("desktop.py", import.meta.url));
 
-async function desktop(action, args, description) {
+// Диалоги идут по одному. После подтверждения задачи выполняются независимо.
+let prompt = Promise.resolve();
+function desktop(action, args, description) {
+  const current = prompt.then(() => desktopRequest(action,args,description));
+  prompt = current.catch(() => {});
+  return current;
+}
+
+async function desktopRequest(action, args, description) {
   await verifyHash(localHelper, integrity["desktop.py"]);
   await verifyHash(new URL("consent_terminal.py", import.meta.url), integrity["consent_terminal.py"]);
   const child = spawn("python.exe", [localHelper], { env: safeEnv, windowsHide: true, timeout: 35000 });
@@ -288,6 +296,8 @@ export function attach(server) {
           if (config.builtin === "terminal") return [name, config.tools.includes("run_command") ? [terminalTool] : []];
           if (config.command || typeof config.url === "string") {
             return [name, {
+              tools: config.tools,
+              confirmation: config.manual === true ? "manual" : "local",
               status: "Внешний MCP не подключается при обнаружении; вызов выполняется только через call_local_mcp после локального подтверждения.",
             }];
           }
@@ -348,7 +358,7 @@ export function attach(server) {
       }
       if (a.source === "codex" && config.builtin === "codex-workspace")
         await approveWorkspace(a.tool, preview);
-      else await desktop("approve", {}, description);
+      else await desktop(config.manual === true ? "approve_manual" : "approve", {}, description);
       return using(localSource(config), async (client) => {
         const managed = a.source === "browseros" && !a.args.session;
         const args = managed && browserSession ? { ...a.args, session: browserSession } : a.args;

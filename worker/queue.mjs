@@ -12,6 +12,25 @@ const RESULT_TTL = 24 * 60 * 60_000;
 const METRICS_TTL = 30 * 86400000;
 const FILE_CHUNK_TTL = 10 * 60_000;
 
+// Не запускаем одновременно операции над одним интерактивным рабочим столом.
+const independent = new Set(["git_version","powershell_version","disk_free","system_status","cpu_info",
+  "memory_info","uptime","disk_usage","battery_status","network_status","display_info","connection_diagnostics",
+  "list_local_mcp","powershell_run"]);
+function lane(tool,args) {
+  if (independent.has(tool)) return "independent";
+  if (tool === "call_local_mcp" && typeof args.source === "string" &&
+      !["browser","browseros","browseros-codex","my_codex_browser","browseros-neo","soundcraft","artcraft","codex"].includes(args.source))
+    return "mcp:"+args.source;
+  return "exclusive";
+}
+function compatible(name,args,others) {
+  const key=lane(name,args);
+  return others.every(row=>{
+    const other=lane(row.tool,JSON.parse(row.args));
+    return key!=="exclusive" && other!=="exclusive" && (key==="independent" || key!==other);
+  });
+}
+
 export class TerminalHub extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
@@ -147,13 +166,13 @@ export class TerminalHub extends DurableObject {
     if(typeof preview!=="string" || preview.length>2048 || typeof id!=="string") return false;
     const row=Array.from(this.sql.exec("SELECT id FROM jobs WHERE device=? AND id=? AND state='claimed' AND tool='powershell_run' AND created>?",device,id,Date.now()-EXECUTION_TTL))[0];
     if(!row) return false;
-    this.previews.set(device,{id,preview,at:Date.now()});
+    this.previews.set(id,{device,id,preview,at:Date.now()});
     return true;
   }
   output(id) {
     const job=this.status(id);
     if(!job) return {state:"not_found"};
-    const p=this.previews.get(job.device);
+    const p=this.previews.get(id);
     return {state:job.state,preview:job.state==="claimed" && p?.id===id ? p.preview:null, result:job.result};
   }
   async list(withSpeed = false, period="hour") {
@@ -162,13 +181,13 @@ export class TerminalHub extends DurableObject {
     const pending = Array.from(this.sql.exec("SELECT id,device,state,created FROM jobs WHERE state IN ('queued','claimed') AND created>? ORDER BY created", Date.now()-EXECUTION_TTL));
     return devices.map((id) => {
       const r = this.seen.get(id) ?? rows.find((x) => x.id === id);
-      const p = pending.find(x=>x.device===id);
+      const jobs = pending.filter(x=>x.device===id).map(x=>({id:x.id,state:x.state,age_ms:Math.max(0,Date.now()-x.created)}));
       return {
         device: id,
         online: !!r && Date.now() - r.last_seen < project.timing.offlineMs,
         busy: !!r?.busy, build:r?.build ?? null, paused:!!r?.paused, notifications:!!this.ctx.getWebSockets?.(id).length,
         last_seen: r ? new Date(r.last_seen).toISOString() : null,
-        pending_job: p ? { id:p.id,state:p.state,age_ms:Math.max(0,Date.now()-p.created) } : null,
+        pending_job: jobs[0] ?? null, pending_jobs: jobs, capacity:r?.capacity ?? 1,
       };
     });
   }
@@ -189,7 +208,10 @@ export class TerminalHub extends DurableObject {
       const write = !prev || prev.busy !== state || now - prev.persisted >= 20000;
       // A new agent explicitly reports its process session and current job. Two idle observations
       // from that session allow recovery of a claim whose result was lost. Never replay it.
-      const idleSession = !busy && typeof info.jobSession === "string" && SESSION_ID.test(info.jobSession) && info.activeJobId === null ? info.jobSession : null;
+      const parallel = info.capacity===4 && Array.isArray(info.activeJobIds) && info.activeJobIds.length<=4 &&
+        info.activeJobIds.every(id=>typeof id==="string" && SESSION_ID.test(id)) &&
+        busy===(info.activeJobIds.length>0) && (info.activeJobIds[0]??null)===info.activeJobId;
+      const idleSession = !busy && (!info.activeJobIds || info.activeJobIds.length===0) && typeof info.jobSession === "string" && SESSION_ID.test(info.jobSession) && info.activeJobId === null ? info.jobSession : null;
       const proof = Array.from(this.sql.exec("SELECT session,since,checked FROM idle_proofs WHERE device=?",id))[0];
       if (idleSession && proof?.session !== idleSession) {
         this.sql.exec("INSERT INTO idle_proofs VALUES (?,?,?,0) ON CONFLICT(device) DO UPDATE SET session=excluded.session,since=excluded.since,checked=0",id,idleSession,now);
@@ -201,7 +223,7 @@ export class TerminalHub extends DurableObject {
       if (prev?.minute !== minute || (prev?.rtt == null && rtt != null)) {
         this.sql.exec("INSERT OR REPLACE INTO network_samples VALUES (?,?,?)", id, minute, rtt);
       }
-      this.seen.set(id, { id, minute, rtt, ws, capture: info.capture === true, last_seen: now, busy: state, admin, build: typeof info.build==="string" && /^[0-9][a-zA-Z0-9.-]{0,47}$/.test(info.build)?info.build:null, paused:info.paused===true, persisted: write ? now : prev.persisted });
+      this.seen.set(id, { id, capacity:parallel?4:1, minute, rtt, ws, capture: info.capture === true, last_seen: now, busy: state, admin, build: typeof info.build==="string" && /^[0-9][a-zA-Z0-9.-]{0,47}$/.test(info.build)?info.build:null, paused:info.paused===true, persisted: write ? now : prev.persisted });
       if (write)
         this.sql.exec(
           "INSERT INTO devices VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET last_seen=excluded.last_seen,busy=excluded.busy",
@@ -212,10 +234,11 @@ export class TerminalHub extends DurableObject {
       if (idleSession && proof?.session === idleSession && !proof.checked && now - proof.since >= IDLE_PROOF_MS) {
         this.sql.exec("UPDATE idle_proofs SET checked=1 WHERE device=?",id);
         this.sql.exec("UPDATE jobs SET state='uncertain' WHERE device=? AND state='claimed' AND created<=?", id, now - IDLE_PROOF_MS);
-        const preview = this.previews.get(id);
-        if (preview && !Array.from(this.sql.exec("SELECT id FROM jobs WHERE id=? AND state='claimed'", preview.id)).length) this.previews.delete(id);
+        for (const [key,preview] of this.previews)
+          if (preview.device===id && !Array.from(this.sql.exec("SELECT id FROM jobs WHERE id=? AND state='claimed'",key)).length)
+            this.previews.delete(key);
       }
-      if (busy || info.paused===true) return null;
+      if (info.paused===true || (busy && (!parallel || info.activeJobIds.length>=4))) return null;
       const j = Array.from(
         this.sql.exec(
           "SELECT id,tool,args,created FROM jobs WHERE device=? AND state='queued' AND created>? ORDER BY created LIMIT 1",
@@ -224,6 +247,10 @@ export class TerminalHub extends DurableObject {
         )
       )[0];
       if (!j) return null;
+      const running=Array.from(this.sql.exec("SELECT id,tool,args FROM jobs WHERE device=? AND state='claimed'",id));
+      if (running.length && (!parallel || running.length>=4 ||
+          !running.every(row=>info.activeJobIds.includes(row.id)) ||
+          !compatible(j.tool,JSON.parse(j.args),running))) return null;
       // A poll that hands out work cannot serve as an idle confirmation for that work.
       if (idleSession || proof) this.sql.exec("DELETE FROM idle_proofs WHERE device=?",id);
       if (Object.hasOwn(adminTools, j.tool)) {
@@ -233,7 +260,7 @@ export class TerminalHub extends DurableObject {
         this.sql.exec("UPDATE jobs SET state='claimed' WHERE id=?", j.id);
       }
       this.sql.exec("INSERT INTO timings VALUES (?,?,?,?,NULL,NULL)", j.id, id, now, Math.max(0, now-j.created));
-      return { id: j.id, tool: j.tool, args: JSON.parse(j.args) };
+      return { ...(parallel ? {parallel:true} : {}), id: j.id, tool: j.tool, args: JSON.parse(j.args) };
     });
   }
   async finish(id, jobId, result, executionMs) {
@@ -260,7 +287,7 @@ export class TerminalHub extends DurableObject {
       }
       return true;
     });
-    if (ok && this.previews.get(id)?.id===jobId) this.previews.delete(id);
+    if (ok) this.previews.delete(jobId);
     if (ok) this.waiters.get(jobId)?.();
     return ok;
   }
@@ -281,12 +308,13 @@ export class TerminalHub extends DurableObject {
       this.expire(Date.now());
       const outstanding = Array.from(
         this.sql.exec(
-          "SELECT id FROM jobs WHERE device=? AND state IN ('queued','claimed') AND created>? LIMIT 1",
+          "SELECT id,tool,args FROM jobs WHERE device=? AND state IN ('queued','claimed') AND created>? LIMIT 4",
           target,
           Date.now() - EXECUTION_TTL
         )
       );
-      if (outstanding.length) throw Error("Device already has a pending command");
+      if (outstanding.length && (outstanding.length >= (this.seen.get(target)?.capacity ?? 1)
+          || !compatible(name,args,outstanding))) throw Error("Device already has a pending command");
       const id = crypto.randomUUID();
       this.sql.exec(
         "INSERT INTO jobs VALUES (?,?,?,?,?,?,NULL)",

@@ -31,7 +31,7 @@ const descriptions = {
   mouse_scroll: "Scroll; requires local approval",
   keyboard_text: "Type text; requires local approval",
   keyboard_keys: "Press keys; requires local approval",
-  list_local_mcp: "List locally allowed MCP tools",
+  list_local_mcp: "Показать локальные MCP и разрешённые имена инструментов без запуска внешних серверов",
   call_local_mcp: "Call an allowed local MCP tool; requires local approval",
 };
 import {choices} from "../devices.mjs";
@@ -121,7 +121,7 @@ export const tools = [
   {name:"agent_status",description:"Online, paused, build and notifications per device",inputSchema:{type:"object",properties:{},additionalProperties:false},annotations:{readOnlyHint:true}},
   {name:"job_output",description:"Read latest temporary PowerShell output or completed job result",inputSchema:{type:"object",properties:{job_id:jobId},required:["job_id"],additionalProperties:false},annotations:{readOnlyHint:true}},
   {
-    name: "job_submit", description: "Submit one existing device tool without waiting. Returns job_id. Do not resubmit on timeout; use job_status.",
+    name: "job_submit", description: "Отправить задание без ожидания. До четырёх независимых заданий на новом агенте. Возвращает job_id. Do not resubmit on timeout; use job_status.",
     inputSchema: { type: "object", properties: { tool: { type: "string", enum: Object.keys(descriptions) }, args: { type: "object" } }, required: ["tool", "args"], additionalProperties: false },
     annotations: { readOnlyHint: false, destructiveHint: true }
   },

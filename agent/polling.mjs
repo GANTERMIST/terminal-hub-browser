@@ -17,14 +17,19 @@ export async function pollForever({
   readPause = paused,
   publish = heartbeat,
 }) {
-  let activeJob, activeJobId = null;
+  const active = new Set();
+  const capacity = 4;
+  function occupancy() {
+    return {busy:active.size > 0, activeJobId:active.values().next().value ?? null,
+      activeJobIds:[...active], capacity};
+  }
   const jobSession = randomUUID();
   let connected = false;
   let failures = 0, rttMs;
   console.log(new Date().toISOString(), "Starting", device, "logging=v3");
   while (true) {
     let code;
-    const info = { rttMs, capture: true, busy: Boolean(activeJob), paused: await readPause(), admin: ADMIN_PROTOCOL, build, jobSession, activeJobId };
+    const info = { rttMs, capture: true, ...occupancy(), paused: await readPause(), admin: ADMIN_PROTOCOL, build, jobSession };
     try {
       await events.connect();
       const start = performance.now();
@@ -34,13 +39,14 @@ export async function pollForever({
         console.log(new Date().toISOString(), "Connected", device, "failed_polls=" + failures);
       connected = true;
       failures = 0;
-      if (!info.busy && !info.paused && job) {
-        activeJobId = job.id;
-        activeJob = Promise.resolve().then(() => run(job)).catch(() => {
+      if (!info.paused && job && active.size < capacity && !active.has(job.id)
+          && (!info.busy || job.parallel === true)) {
+        active.add(job.id);
+        if (job.parallel && active.size < capacity) events.wake?.();
+        void Promise.resolve().then(() => run(job)).catch(() => {
           console.log(new Date().toISOString(), "Job runner failed; outcome uncertain");
         }).finally(() => {
-          activeJob = undefined;
-          activeJobId = null;
+          active.delete(job.id);
           events.wake?.();
         });
       }
@@ -55,8 +61,7 @@ export async function pollForever({
       ...info,
       device,
       online: connected,
-      busy: Boolean(activeJob),
-      activeJobId,
+      ...occupancy(),
       notifications: events.online(),
       failedPolls: failures,
     });

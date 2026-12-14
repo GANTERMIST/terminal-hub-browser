@@ -240,3 +240,56 @@ test("Квота принимает старые и новые замеры пр
   await quota({OAUTH_KV:{get:async()=>({at:now.toISOString(),used:4,history:[{at:prev,used:20},{slot:0,used:3}]})}},now,points);
   assert.deepEqual(points,[[prev*1000,20],[Date.parse("2026-12-14T00:00:00Z"),3],[now.getTime(),4]]);
 });
+
+test("Четыре независимых задания, пятое отклонено, вывод и результаты разделены",async()=>{
+  const {h}=setup();
+  const jobs=[];
+  const poll=(paused=false)=>h.poll("ar",jobs.length>0,1,{capacity:4,activeJobIds:jobs,activeJobId:jobs[0]??null,paused});
+  await poll();
+  const ids=await Promise.all(Array.from({length:4},()=>h.queue("ar","git_version",{})));
+  await assert.rejects(h.queue("ar","uptime",{}),/pending/);
+  assert.equal(await poll(true),null);
+  for(let i=0;i<4;i++){
+    const job=await poll();
+    assert.equal(job.parallel,true);
+    jobs.push(job.id);
+  }
+  assert.equal(new Set(jobs).size,4);
+  assert.equal((await h.list()).find(x=>x.device==="ar").pending_jobs.length,4);
+  assert.equal(await poll(),null);
+  for(const id of [...ids].reverse()){
+    await h.finish("ar",id,{content:[{type:"text",text:id}]});
+    assert.equal(h.result(id).content[0].text,id);
+  }
+});
+
+test("Разные MCP могут работать одновременно, общий источник и ввод на экране заняты",async()=>{
+  const {h}=setup();
+  const info={capacity:4,activeJobIds:[],activeJobId:null};
+  await h.poll("ar",false,1,info);
+  const id=await h.queue("ar","call_local_mcp",{source:"one"});
+  await h.poll("ar",false,1,info);
+  await assert.rejects(h.queue("ar","call_local_mcp",{source:"one"}),/pending/);
+  await assert.rejects(h.queue("ar","mouse_click",{}),/pending/);
+  const other=await h.queue("ar","call_local_mcp",{source:"two"});
+  assert.equal(await h.poll("ar",true,1),null);
+  const second=await h.poll("ar",true,1,{capacity:4,activeJobId:id,activeJobIds:[id]});
+  assert.equal(second.id,other);
+  assert.equal(await h.finish("ar",id,result),true);
+  assert.equal(h.status(other).state,"claimed");
+});
+
+test("Предпросмотр двух заданий PowerShell изолирован",async()=>{
+  const {h}=setup();
+  const info={capacity:4,activeJobIds:[],activeJobId:null};
+  await h.poll("ar",false,1,info);
+  const a=await h.queue("ar","powershell_run",{script:"Get-Date"});
+  await h.poll("ar",false,1,info);
+  const b=await h.queue("ar","powershell_run",{script:"Get-Location"});
+  await h.poll("ar",true,1,{capacity:4,activeJobId:a,activeJobIds:[a]});
+  assert.equal(h.progress("ar",a,"one"),true);
+  assert.equal(h.progress("ar",b,"two"),true);
+  assert.equal(h.output(a).preview,"one");
+  await h.finish("ar",a,result);
+  assert.equal(h.output(b).preview,"two");
+});

@@ -139,6 +139,7 @@ function devices(rows) {
     const state = !r.online ? "Нет связи" : r.paused ? "На паузе" : r.busy ? "В работе" : "В сети";
     return `<article><div class="row"><b>${escape(r.device.toUpperCase())}</b>
       <span class="${r.online ? "on" : "off"}">● ${state}</span></div>
+      ${r.online ? `<small>Активные задания · ${r.pending_jobs?.length ?? 0} из ${r.capacity ?? 1}</small>` : ""}
       <small>Последняя связь · ${localTime(r.last_seen)}</small>
       ${r.build ? `<small>Версия ${escape(r.build)}</small>` : ""}</article>`;
   }).join("")}</section>`;
