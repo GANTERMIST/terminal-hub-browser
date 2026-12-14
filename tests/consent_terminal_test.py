@@ -54,6 +54,47 @@ class ConsentTerminalTest(unittest.TestCase):
         self.console._USER32.SetForegroundWindow.assert_not_called()
         return item["accepted"]
 
+    def test_help_in_manual_profile_does_not_arm_future_requests(self):
+        self.controls("?2?\r")
+        self.console.print.assert_any_call("Профиль требует ручного подтверждения. Таймер отключён.", flush=True)
+        self.assertFalse(self.console.pending_until)
+        self.assertFalse(self.console.full_until)
+        self.assertFalse(self.ask("2?\r"))
+        self.assertTrue(self.ask("?2\r"))
+        self.console.print.assert_called_with("РАЗРЕШЕНО ОДИН РАЗ", flush=True)
+        self.assertFalse(self.ask("\r"))
+
+    def test_help_cancels_timer_selection(self):
+        c = self.console
+        c.AUTO_APPROVE_AFTER = 0.1
+        for key in ("?", "\xe0K", "\x00;"):
+            self.controls("2" + key + "\r")
+            self.assertFalse(c.pending_until)
+            self.assertFalse(c.full_until)
+
+    def test_help_does_not_extend_deadline_or_timer(self):
+        c = self.console
+        c.AUTO_APPROVE_AFTER = 0.1
+        self.controls("3\r")
+        end = c.full_until
+        self.advance(65)
+        self.controls("?")
+        c.print.assert_any_call("Осталось 13 мин 55 с. Таймер общий для подключений к этой консоли.", flush=True)
+        start = self.ms
+        self.assertFalse(self.ask("?", manual=False, wait_ms=500))
+        self.assertEqual(self.ms - start, 500)
+        c.print.assert_called_with("СРОК ЗАПРОСА ИСТЁК", flush=True)
+        self.assertEqual(c.full_until, end)
+        self.assertTrue(self.ask(manual=False))
+        c.print.assert_called_with("РАЗРЕШЕНО ПО ТАЙМЕРУ", flush=True)
+        self.assertFalse(self.ask("?"))
+
+    def test_rejection_and_revocation_have_distinct_messages(self):
+        self.assertFalse(self.ask("n"))
+        self.console.print.assert_called_with("ОТКЛОНЕНО", flush=True)
+        self.assertFalse(self.ask("1"))
+        self.console.print.assert_called_with("СОГЛАСИЕ ОТОЗВАНО", flush=True)
+
     def test_one_request_only(self):
         self.assertTrue(self.ask("2\r"))
         self.assertFalse(self.console.full_until)

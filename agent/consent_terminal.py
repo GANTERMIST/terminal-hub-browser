@@ -178,6 +178,22 @@ def revoked():
         return True
     return all(_USER32.GetAsyncKeyState(k) & 0x8000 for k in (0x11, 0x12, 0x78))
 
+def show_scope(in_request=False):
+    remaining = max(0, math.ceil(full_until - time.monotonic()))
+    if not math.isfinite(AUTO_APPROVE_AFTER):
+        print("Профиль требует ручного подтверждения. Таймер отключён.", flush=True)
+    elif remaining:
+        minutes, seconds = divmod(remaining, 60)
+        print(f"Осталось {minutes} мин {seconds:02d} с. Таймер общий для подключений к этой консоли.", flush=True)
+        print("1 или Ctrl+Alt+F9 — отозвать временное согласие.", flush=True)
+    else:
+        print("Таймер выключен.", flush=True)
+    if math.isfinite(AUTO_APPROVE_AFTER) and not in_request:
+        print("Вне запроса нажмите 2 / 3 / 4 / 5 и Enter для таймера на 5 ч / 15 мин / 1 ч / 3 ч.", flush=True)
+    print("PowerShell и переключение окна требуют согласия на каждый запрос.", flush=True)
+    print("2 + Enter или Y разрешает только показанное действие. N или Esc — отказать.", flush=True)
+    print("Разовое согласие не переносится на другие запросы или чаты. ? — показать режим.", flush=True)
+
 def mode(full=False):
     global full_until, pending_until, warned
     warned = False
@@ -187,12 +203,7 @@ def mode(full=False):
     label = ("Автоподтверждение до " + time.strftime("%H:%M:%S", time.localtime(time.time()+duration))) if full_until else "Ручное подтверждение"
     ctypes.windll.kernel32.SetConsoleTitleW("Terminal Hub - local confirmations | " + label)
     print("\n" + label, flush=True)
-    if automatic:
-        print("Без запроса: 2 / 3 / 4 / 5 + Enter — таймер на 5 ч / 15 мин / 1 ч / 3 ч. 1 или Ctrl+Alt+F9 — отозвать.", flush=True)
-        print("Административные операции и смена фокуса требуют отдельного согласия.", flush=True)
-    else:
-        print("Профиль запрещает автоподтверждение. Дождитесь запроса.", flush=True)
-    print("В запросе: 2 + Enter или Y — разрешить один раз. N или Esc — отказать.", flush=True)
+    show_scope()
     audit(f"mode=full seconds={duration}" if full_until else "mode=cautious")
 
 def expired():
@@ -224,17 +235,21 @@ def controls():
         k = msvcrt.getwch()
         if k in ("\x00", "\xe0"):
             msvcrt.getwch()
+            pending_until = 0
+        elif k == "?":
+            pending_until = 0
+            show_scope()
         elif k == "1":
             mode()
         elif k in ("2","3","4","5"):
             if not math.isfinite(AUTO_APPROVE_AFTER):
                 pending_until = 0
-                print("Нет запроса. Для разового согласия нажмите 2 + Enter после показа действия.", flush=True)
+                print("Запроса нет. Таймер отключён профилем. Дождитесь показа действия. ? — показать режим.", flush=True)
                 continue
             duration = {"2":18000,"3":900,"4":3600,"5":10800}[k]
             pending_until = time.monotonic() + ENTER_WINDOW
             print(f"Включить автоподтверждение на {duration//60} мин для разрешённых профилем действий? "
-                  "Административные операции и смена фокуса останутся ручными. Enter — да, Esc — отмена.", flush=True)
+                  "Таймер общий для подключений к этой консоли. PowerShell и смена фокуса требуют отдельного согласия. Enter — да, Esc — отмена.", flush=True)
         elif k == "\r" and time.monotonic() < pending_until:
             mode(True)
         else:
@@ -258,7 +273,10 @@ def ask(item):
         print("  " + safe_text(line), flush=True)
     delay = AUTO_APPROVE_AFTER if not req.get("manual", True) and time.monotonic() < full_until else math.inf
     if math.isinf(delay):
-        print("Нужно ручное подтверждение.", flush=True)
+        if req.get("manual", True):
+            print("Для этого действия всегда нужно отдельное согласие, даже при включённом таймере.", flush=True)
+        else:
+            print("Нужно ручное подтверждение.", flush=True)
     else:
         print(f"Автоподтверждение через {delay * 1000:g} мс.", flush=True)
     if target is not None:
@@ -282,6 +300,12 @@ def ask(item):
             if key in ("\x00", "\xe0"):
                 msvcrt.getwch()
                 confirm_until = 0
+                continue
+            if key == "?":
+                confirm_until = 0
+                auto_at = math.inf
+                show_scope(in_request=True)
+                print("Текущий запрос ждёт ручного ответа. Срок запроса не продлён.", flush=True)
                 continue
             if key == "1":
                 mode()
@@ -323,7 +347,15 @@ def ask(item):
     item["accepted"] = accepted and time.monotonic() < req["deadline"]
     item["done"].set()
     audit("approval=" + ("allowed" if item["accepted"] else "blocked") + " reason=" + reason)
-    print("РАЗРЕШЕНО" if item["accepted"] else "ОТКЛОНЕНО ИЛИ ИСТЁК СРОК", flush=True)
+    if item["accepted"]:
+        outcome = "РАЗРЕШЕНО ПО ТАЙМЕРУ" if reason == "full" else "РАЗРЕШЕНО ОДИН РАЗ"
+    elif time.monotonic() >= req["deadline"]:
+        outcome = "СРОК ЗАПРОСА ИСТЁК"
+    elif reason == "revoked":
+        outcome = "СОГЛАСИЕ ОТОЗВАНО"
+    else:
+        outcome = "ОТКЛОНЕНО"
+    print(outcome, flush=True)
 
 
 def main():
