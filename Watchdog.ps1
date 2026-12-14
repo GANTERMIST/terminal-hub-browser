@@ -56,7 +56,10 @@ if (!$agent -or !$console -or $agent.Actions.WorkingDirectory -ne $agentDir -or 
     return
 }
 if ($Install) {
-    $action = New-ScheduledTaskAction -Execute (Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe') -Argument ('-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -File "' + $PSCommandPath + '"') -WorkingDirectory $PSScriptRoot
+    $pythonw = Join-Path (Split-Path -Parent $console.Actions[0].Execute) 'pythonw.exe'
+    $launcher = Join-Path $PSScriptRoot 'background-watchdog.pyw'
+    if (!(Test-Path -LiteralPath $pythonw -PathType Leaf)) { throw 'pythonw.exe is required for the Watchdog task.' }
+    $action = New-ScheduledTaskAction -Execute $pythonw -Argument ('"' + $launcher + '"') -WorkingDirectory $PSScriptRoot
     $repeat = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 1)
     $logon = New-ScheduledTaskTrigger -AtLogOn -User $agent.Principal.UserId
     $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 2) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -StartWhenAvailable

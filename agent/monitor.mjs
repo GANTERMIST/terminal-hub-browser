@@ -1,4 +1,5 @@
-import { unlink, writeFile, stat } from "node:fs/promises";
+import { unlink, writeFile, stat, rename } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import WebSocket from "ws";
 import { policy } from "../policy.mjs";
@@ -10,8 +11,14 @@ export async function paused() {
   try { await stat(join(base,"pause.flag")); return true; }
   catch(e) { return e.code !== "ENOENT"; }
 }
-export async function heartbeat(info) {
-  await writeFile(join(base,"status.json"), JSON.stringify({...info,build,at:Date.now()})).catch(()=>{});
+export async function heartbeat(info, directory = base) {
+  const temporary = join(directory, `status.${randomUUID()}.tmp`);
+  try {
+    await writeFile(temporary, JSON.stringify({...info,build,at:Date.now()}), {flag:'wx'});
+    await rename(temporary, join(directory, 'status.json'));
+  } catch (error) {
+    if (error.code !== 'EEXIST') await unlink(temporary).catch(() => {});
+  }
 }
 export function eventName({tool,args}) {
   if (!policy.actions.includes(tool) && !policy.diagnostics.includes(tool)) return "unknown";
@@ -32,7 +39,28 @@ export function category(result) {
 }
 import { HttpsProxyAgent } from "https-proxy-agent";
 
-export function wakeChannel(url, headers) {
+function openSocket(url, headers) {
+  if (process.env.HUB_HTTP_ONLY === "1") return;
+  const endpoint = new URL("/agent/events", url);
+  endpoint.protocol = "wss:";
+  const proxy = process.env.HTTPS_PROXY || process.env.ALL_PROXY;
+  if (proxy && !/^https?:\/\//i.test(proxy)) return;
+  const agent = proxy ? new HttpsProxyAgent(proxy) : undefined;
+  try {
+    const socket = new WebSocket(endpoint, {
+      headers, agent, handshakeTimeout: 8000, maxPayload: 8_000_000, perMessageDeflate: false,
+    });
+    socket.once("close", () => agent?.destroy());
+    return socket;
+  } catch (error) {
+    agent?.destroy();
+    throw error;
+  }
+}
+
+export function wakeChannel(url, headers, {
+  open = openSocket, reconnect = () => unlink(join(base,"reconnect.flag")), random = Math.random,
+} = {}) {
   let socket, next = 0, retries = 0, resume, pending = false;
   const requests = new Map();
   let sequence = 0;
@@ -40,38 +68,50 @@ export function wakeChannel(url, headers) {
     if (resume) resume();
     else pending = true;
   }
+  function disconnect(ws, manual = false) {
+    if (socket !== ws) return;
+    socket = null;
+    if (!manual) {
+      const delay = Math.min(120000, 5000 * 2 ** Math.min(retries++, 5));
+      next = Date.now() + Math.round(delay * (0.8 + 0.2 * random()));
+    }
+    for (const finish of requests.values()) finish(null);
+  }
+  function terminate(ws) {
+    if (socket !== ws) return;
+    disconnect(ws);
+    ws.terminate();
+  }
   function connect() {
-    if (socket || Date.now() < next || process.env.HUB_HTTP_ONLY === "1") return;
-    const endpoint = new URL("/agent/events", url);
-    endpoint.protocol = "wss:";
-    const proxy = process.env.HTTPS_PROXY || process.env.ALL_PROXY;
-    if (proxy && !/^https?:\/\//i.test(proxy)) return;
-    const agent = proxy ? new HttpsProxyAgent(proxy) : undefined;
-    const ws = new WebSocket(endpoint, {
-      headers, agent, handshakeTimeout: 8000, maxPayload: 8_000_000, perMessageDeflate: false,
-    });
+    if (socket || Date.now() < next) return;
+    const ws = open(url, headers);
+    if (!ws) return;
     socket = ws;
-    ws.on("open", () => { retries = 0; wake(); });
+    ws.on("open", () => { if (socket === ws) wake(); });
     ws.on("message", data => {
-      if (String(data) === "ready") return wake();
+      if (socket !== ws) return;
+      const text = String(data);
+      if (text === "ready") return wake();
       try {
-        const { seq, response } = JSON.parse(String(data));
-        if (response && typeof response === "object") requests.get(seq)?.(response);
-      } catch { ws.terminate(); }
+        const { seq, response } = JSON.parse(text);
+        if (!requests.has(seq)) return;
+        if (!response || typeof response !== "object" || Array.isArray(response)) return terminate(ws);
+        retries = 0;
+        requests.get(seq)(response);
+      } catch { terminate(ws); }
     });
-    ws.on("error", () => ws.terminate());
-    ws.on("close", () => {
-      socket = null;
-      agent?.destroy();
-      next = Date.now() + Math.min(120000, 5000 * 2 ** retries++);
-      for (const resolve of requests.values()) resolve(null);
-      wake();
-    });
+    ws.on("error", () => terminate(ws));
+    ws.on("close", () => disconnect(ws));
   }
   function online() { return socket?.readyState === WebSocket.OPEN; }
   return {
     async connect() {
-      try { await unlink(join(base,"reconnect.flag")); socket?.terminate(); next = 0; } catch {}
+      try {
+        await reconnect();
+        const previous = socket;
+        if (previous) { disconnect(previous, true); previous.terminate(); }
+        retries = next = 0;
+      } catch {}
       try { connect(); } catch { next = Date.now() + 30000; }
     },
     online,
@@ -82,16 +122,16 @@ export function wakeChannel(url, headers) {
       const frame = JSON.stringify({ seq, path, body });
       if (Buffer.byteLength(frame) > 950000) return null;
       return new Promise(resolve => {
-        const timer = setTimeout(() => {
-          requests.get(seq)?.(null);
-          ws.terminate();
-        }, 4000);
+        const fail = () => terminate(ws);
+        const timer = setTimeout(fail, 4000);
         requests.set(seq, response => {
           clearTimeout(timer);
           requests.delete(seq);
+          if (response === null && path === '/agent/poll') wake();
           resolve(response);
         });
-        try { ws.send(frame); } catch { requests.get(seq)?.(null); }
+        try { ws.send(frame, error => { if (error && requests.has(seq)) fail(); }); }
+        catch { fail(); }
       });
     },
     wait(ms) {

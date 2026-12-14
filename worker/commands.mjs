@@ -65,7 +65,9 @@ export async function execute(env, name, args) {
   }
   const { h, id, catalog } = await submit(env, name, args);
   try {
-    const r = await h.waitResult(id);
+    const waited = await h.waitResult(id);
+    const current = waited ? null : await h.status(id);
+    const r = waited ?? current?.result;
     if (r && catalog && !r.isError) {
       const entries = JSON.parse(r.content[0].text).codex;
       if (!Array.isArray(entries)) throw Error("Каталог Codex недоступен на устройстве.");
@@ -76,6 +78,10 @@ export async function execute(env, name, args) {
       return { content: [{ type: "text", text: JSON.stringify(names) }] };
     }
     if (r) return r;
+    const state = current?.state;
+    if (state === 'uncertain') throw Error(`Command outcome uncertain. Do not retry. Check job_status with job_id=${id}`);
+    if (state === 'cancelled' || state === 'expired')
+      throw Error(`Command ${state} before execution. Check job_status with job_id=${id}`);
     throw Error(
       "Device did not return within " +
         project.timing.waitMs / 1000 +

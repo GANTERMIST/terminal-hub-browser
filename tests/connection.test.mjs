@@ -105,3 +105,26 @@ test("MCP проверяет владельца до обращения к оч�
   const result = await mcpHandler.fetch(req, env, { props: { userId: "owner" } });
   assert.equal((await result.json()).result.content[0].text, "[]");
 });
+
+test("Зависший ответ ограничен тайм-аутом, следующий опрос проходит", async context => {
+  const server = createServer((request, response) => {
+    request.resume();
+    if (request.url === '/stall') response.write('{');
+    else response.end('{"job":null}');
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const dispatcher = createDispatcher(timing, false);
+  context.after(async () => {
+    await dispatcher.destroy();
+    server.closeAllConnections();
+    server.close();
+  });
+  const post = createPost('http://127.0.0.1:' + server.address().port, {}, { ...timing, requestMs:250 }, dispatcher);
+  await assert.rejects(post('/stall', {}), error => {
+    assert.match(error.message, /status=response$/);
+    assert(error.elapsedMs >= 200 && error.elapsedMs < 2500);
+    return true;
+  });
+  assert.deepEqual(await post('/agent/poll', {}), { job:null });
+});

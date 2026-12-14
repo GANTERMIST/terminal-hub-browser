@@ -1,6 +1,7 @@
 import { json, hub } from "./http.mjs";
 import { execute, toolError } from "./commands.mjs";
 import { mcpHandler } from "./mcp.mjs";
+import { allowedRedirect } from './redirect.mjs';
 import { valid } from "./auth.mjs";
 import { panel } from "./panel.mjs";
 import { policy } from "../policy.mjs";
@@ -61,8 +62,8 @@ const defaultHandler = {
       if (req.method === "GET") {
         const ar = await oauth.parseAuthRequest(req);
         const d = await oauth.describeConsent(ar);
-        if (!policy.oauthRedirectHosts.includes(d.redirectHost))
-          return new Response("Only ChatGPT authorization is allowed.", { status: 403 });
+        if (!await allowedRedirect(ar, policy.oauthRedirectHosts, oauth))
+          return new Response("Redirect URI or authorization parameters not allowed.", { status: 403 });
         const c = await oauth.beginConsent(ar);
         c.headers.set("Content-Type", "text/html; charset=utf-8");
         c.headers.set("Cache-Control", "no-store");
@@ -70,7 +71,7 @@ const defaultHandler = {
           '<!doctype html><meta charset="utf-8"><title>Terminal Hub</title><h1>Authorize Terminal Hub</h1><p>Client: ' +
             esc(d.clientName) +
             "</p><p>Redirect: " +
-            esc(d.redirectHost) +
+            esc(d.redirectIsLoopback ? ar.redirectUri : d.redirectHost) +
             "</p><p>Access: " +
             esc(d.scope.join(", ")) +
             '; control registered devices using locally approved actions.</p><form method="post"><input type="hidden" name="handle" value="' +
@@ -89,6 +90,8 @@ const defaultHandler = {
         if (!(await valid(String(f.get("owner")), env.OWNER_HASH)))
           return new Response("Incorrect owner key. Restart authorization.", { status: 403 });
         const a = await oauth.approveConsent(req, handle);
+        if (!await allowedRedirect(a.request, policy.oauthRedirectHosts, oauth))
+          return new Response("Redirect not allowed.", { status: 403 });
         const { redirectTo } = await oauth.completeAuthorization({
           request: a.request,
           userId: "owner",
@@ -100,7 +103,7 @@ const defaultHandler = {
         return new Response(null, { status: 302, headers: a.headers });
       }
     } catch {
-      return new Response("Authorization failed. Start again from ChatGPT.", { status: 400 });
+      return new Response("Authorization failed. Restart from your MCP client.", { status: 400 });
     }
     return new Response(null, { status: 405 });
   },

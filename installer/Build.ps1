@@ -1,12 +1,12 @@
 $ErrorActionPreference = 'Stop'
 $src = Split-Path $PSScriptRoot
-& node (Join-Path $src 'scripts/prepare.mjs') --write
+& node (Join-Path $src 'scripts/prepare.mjs')
 if($LASTEXITCODE){throw 'Configuration or integrity preparation failed'}
 $out = $PSScriptRoot
 $stage = Join-Path $out ('payload-' + [guid]::NewGuid().ToString('N'))
 New-Item "$stage\agent" -ItemType Directory -Force | Out-Null
 try {
-  $rootFiles = @('Hub.ps1','Watchdog.ps1','Install.ps1','policy.mjs','devices.mjs','admin-tools.mjs','README.md','settings-server.mjs','permissions.html','dashboard.html','open-settings.vbs')
+  $rootFiles = @('Hub.ps1','Install.ps1','Watchdog.ps1','background-watchdog.pyw','policy.mjs','devices.mjs','admin-tools.mjs','README.md','settings-server.mjs','permissions.html','dashboard.html','open-settings.vbs')
   foreach($f in $rootFiles){Copy-Item -LiteralPath "$src\$f" -Destination "$stage\$f"}
   New-Item "$stage\docs" -ItemType Directory | Out-Null
   Copy-Item "$src\docs\TerminalHub.html" "$stage\docs\ARCHITECTURE.html"
@@ -16,7 +16,7 @@ try {
   $utf8 = New-Object Text.UTF8Encoding($false)
   [IO.File]::WriteAllText("$stage\agent\local-mcp.json",'{}',$utf8)
   $policy = Get-Content -LiteralPath "$src\permissions.json" -Raw -Encoding UTF8 | ConvertFrom-Json
-  $policy.desktopAutoApproveMs = 100
+  $policy.desktopAutoApproveMs = $null
   $policy.rememberWorkspace = $false
   $policy.localTools = [pscustomobject]@{}
   $policy.hubTools = @('list_devices')

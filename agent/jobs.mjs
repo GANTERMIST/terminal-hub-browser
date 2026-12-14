@@ -6,6 +6,45 @@ import { policy, toolAllowed } from "../policy.mjs";
 import { restrictedEnvironment, textResult } from "./runtime.mjs";
 import { DEFAULT_TIMEOUT } from "../admin-tools.mjs";
 import { build, category, eventName } from "./monitor.mjs";
+import { failureSummary } from "./transport.mjs";
+
+export function progressChannel(post, id) {
+  let sending = false, closed = false, latest;
+  async function drain() {
+    sending = true;
+    while (!closed && latest !== undefined) {
+      const preview = latest;
+      latest = undefined;
+      try { await post('/agent/progress', { id, preview }); } catch {}
+    }
+    sending = false;
+  }
+  return {
+    update({ message }) {
+      if (closed || typeof message !== 'string') return;
+      latest = message.slice(-2048);
+      if (!sending) void drain();
+    },
+    close() { closed = true; latest = undefined; },
+  };
+}
+
+export async function reportResult(post, payload, sleep = delay) {
+  const delays = [1200, 2400, 4800, 9600];
+  for (let attempt = 0; ; attempt++) {
+    let response;
+    try {
+      response = await post('/agent/finish', payload);
+    } catch (error) {
+      const status = error?.status;
+      if (attempt >= delays.length || (status >= 400 && status < 500 && ![408, 425, 429].includes(status))) throw error;
+      await sleep(delays[attempt]);
+      continue;
+    }
+    if (response?.ok !== true) throw Object.assign(Error('Result rejected'), { code: 'RESULT_REJECTED' });
+    return;
+  }
+}
 
 export function createJobRunner(post) {
   const diagnostics = new Set(policy.diagnostics);
@@ -33,33 +72,15 @@ export function createJobRunner(post) {
     let timeout = 45_000;
     if (tool === "call_local_mcp") timeout = (args.timeout_ms ?? 3_600_000) + 150_000;
     if (tool === "powershell_run") timeout = (args.timeout_ms ?? DEFAULT_TIMEOUT) + 150_000;
-    return await client.callTool(
-      {
-        name: tool,
-        arguments: diagnostics.has(tool) ? args : { ...args, device: "local" },
-      },
-      undefined,
-      {
-        timeout,
-        ...(tool === "powershell_run"
-          ? {
-              onprogress: ({ message }) => {
-                if (typeof message === "string")
-                  void post("/agent/progress", { id, preview: message.slice(-2048) }).catch(() => {});
-              },
-            }
-          : {}),
-      },
-    );
-  }
-
-  async function report(id, result, executionMs) {
-    // Повторно отправляется только результат уже выполненного задания.
+    const progress = tool === 'powershell_run' ? progressChannel(post, id) : null;
     try {
-      if (!(await post("/agent/finish", { id, result, executionMs })).ok) throw Error("Result rejected");
-    } catch {
-      await delay(1_200);
-      if (!(await post("/agent/finish", { id, result, executionMs })).ok) throw Error("Result rejected");
+      return await client.callTool(
+        { name: tool, arguments: diagnostics.has(tool) ? args : { ...args, device: "local" } },
+        undefined,
+        { timeout, ...(progress ? { onprogress: progress.update } : {}) },
+      );
+    } finally {
+      progress?.close();
     }
   }
 
@@ -76,7 +97,7 @@ export function createJobRunner(post) {
     }
 
     try {
-      await report(job.id, result, Date.now() - started);
+      await reportResult(post, { id: job.id, result, executionMs: Date.now() - started });
       console.log(
         new Date().toISOString(),
         eventName(job),
@@ -86,7 +107,7 @@ export function createJobRunner(post) {
         "elapsed_ms=" + (Date.now() - started),
       );
     } catch (error) {
-      console.log(new Date().toISOString(), eventName(job), "result delivery failed", id, error.message);
+      console.log(new Date().toISOString(), eventName(job), "result delivery failed", id, failureSummary(error));
     }
   }
 

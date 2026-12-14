@@ -47,10 +47,11 @@ test("configure command reads the real Wrangler template in an isolated fork",as
   t.after(()=>rm(dir,{recursive:true,force:true}));
   for(const name of ["worker","agent","scripts"])await mkdir(join(dir,name));
   for(const path of ["worker/read-config.mjs","scripts/configure.mjs","scripts/prepare.mjs","agent/project.json",
-      "policy.mjs","devices.mjs","permissions.json","worker/wrangler.jsonc"])
+      "policy.mjs","devices.mjs","worker/wrangler.jsonc"])
     await copyFile(new URL("../"+path,import.meta.url),join(dir,path));
+  await copyFile(new URL("./permissions.fixture.json",import.meta.url),join(dir,"permissions.json"));
   execFileSync(process.execPath,["scripts/configure.mjs","sample/fork",
-    "https://hub.example.workers.dev","1".repeat(32),"2".repeat(32),"pc,lab2"],{cwd:dir});
+    "https://hub.example.workers.dev","1".repeat(32),"2".repeat(32),"pc,lab2"],{cwd:dir,stdio:"inherit",windowsHide:true});
   const read=async path=>JSON.parse(await readFile(join(dir,path),"utf8"));
   assert.equal((await read("worker/wrangler.jsonc")).name,"hub");
   assert.deepEqual((await read("permissions.json")).devices,["pc","lab2"]);

@@ -15,6 +15,7 @@ if(!paths.length) throw Error("Empty file map");
 const sources=paths.map(path=>{
   if(!/^[a-z0-9_./-]+\.(mjs|html|py|ps1|cs|jsonc?)$/i.test(path) ||
      /local-mcp|\.\.|\\/i.test(path)) throw Error("Unexpected guide path");
+  if (path === "permissions.json") return JSON.stringify({...JSON.parse(read(path)), desktopAutoApproveMs:null, rememberWorkspace:false},null,2);
   return read(path);
 });
 const viewer=`

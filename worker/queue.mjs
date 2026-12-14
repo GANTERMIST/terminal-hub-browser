@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { range, offset, minute } from "./range.mjs";
 
 import { devices } from "../devices.mjs";
 import { ADMIN_PROTOCOL, adminTools } from "../admin-tools.mjs";
@@ -40,11 +41,13 @@ export class TerminalHub extends DurableObject {
     this.waiters = new Map();
     this.lastCleanup = 0;
     this.networkHistory = new Map();
+    this.commandHistory = new Map();
     this.sql.exec("CREATE TABLE IF NOT EXISTS network_samples (device TEXT, minute INTEGER, rtt INTEGER, PRIMARY KEY(device,minute))");
     this.sql.exec("CREATE TABLE IF NOT EXISTS timings (id TEXT PRIMARY KEY, device TEXT, claimed INTEGER, queued INTEGER, finished INTEGER, execution INTEGER)");
     this.sql.exec("CREATE INDEX IF NOT EXISTS timings_device_finished ON timings(device,finished)");
     this.sql.exec("CREATE TABLE IF NOT EXISTS connections (device TEXT, opened INTEGER)");
     this.sql.exec("CREATE INDEX IF NOT EXISTS connections_opened ON connections(opened)");
+    this.sql.exec("CREATE INDEX IF NOT EXISTS connections_device_opened ON connections(device,opened)");
     this.sql.exec("CREATE INDEX IF NOT EXISTS timings_claimed ON timings(claimed)");
     this.sql.exec("CREATE INDEX IF NOT EXISTS network_minute ON network_samples(minute)");
     this.sql.exec(
@@ -54,7 +57,8 @@ export class TerminalHub extends DurableObject {
       "CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY,device TEXT NOT NULL,tool TEXT NOT NULL,args TEXT NOT NULL,state TEXT NOT NULL,created INTEGER NOT NULL,result TEXT)"
     );
     this.sql.exec("CREATE TABLE IF NOT EXISTS panel_sessions (digest TEXT PRIMARY KEY, expires INTEGER NOT NULL)");
-    this.sql.exec("CREATE TABLE IF NOT EXISTS idle_proofs (device TEXT PRIMARY KEY,session TEXT NOT NULL,since INTEGER NOT NULL,checked INTEGER NOT NULL)");
+    this.sql.exec("CREATE TABLE IF NOT EXISTS paused_devices (id TEXT PRIMARY KEY)");
+    this.sql.exec("CREATE TABLE IF NOT EXISTS claim_sessions (device TEXT PRIMARY KEY,session TEXT,sequence INTEGER,snapshot TEXT,since INTEGER)");
     this.sql.exec("CREATE INDEX IF NOT EXISTS jobs_device_state_created ON jobs(device,state,created)");
     this.sql.exec("CREATE INDEX IF NOT EXISTS jobs_state_created ON jobs(state,created)");
     this.sql.exec("CREATE INDEX IF NOT EXISTS jobs_created ON jobs(created)");
@@ -99,65 +103,93 @@ export class TerminalHub extends DurableObject {
     } else return socket.close(1008, "Unsupported path");
     socket.send(JSON.stringify({seq, response}));
   }
-  async dashboard(period="hour") {
+  #commandSummary(device, since, end, interval, size, indexOf) {
+    const cached = this.commandHistory.get(device);
+    if (cached && cached.since <= since && since <= cached.end && cached.oldest >= since &&
+        cached.interval === interval && cached.end <= end) {
+      if (cached.end === end || !Array.from(this.sql.exec(
+        "SELECT 1 FROM timings WHERE device=? AND finished>=? AND finished<? LIMIT 1", device, cached.end, end
+      )).length) {
+        const shift = -indexOf(cached.since);
+        if (shift || cached.summary.commands.length !== size) {
+          const commands = cached.summary.commands.slice(shift);
+          while (commands.length < size) commands.push({count:0, avg:null, p95:null, queue:null, execution:null, transfer:null});
+          cached.summary = {...cached.summary, commands};
+        }
+        cached.since = since;
+        cached.end = end;
+        return cached.summary;
+      }
+    }
+    const buckets = Array.from({length:size}, () => ({ totals:[], sum:0, queue:0, execution:0, known:true }));
+    const totals = [];
+    let last, sum = 0, oldest = Infinity;
+    for (const sample of this.sql.exec(
+      "SELECT queued,execution,finished,finished-claimed+queued AS total FROM timings WHERE device=? AND finished>=? AND finished<? ORDER BY finished DESC",
+      device, since, end
+    )) {
+      last ??= sample;
+      oldest = sample.finished;
+      const bucket = buckets[indexOf(sample.finished)];
+      bucket.totals.push(sample.total);
+      totals.push(sample.total);
+      sum += sample.total;
+      bucket.sum += sample.total;
+      bucket.queue += sample.queued;
+      if (sample.execution == null || sample.total < sample.queued + sample.execution) bucket.known = false;
+      else bucket.execution += sample.execution;
+    }
+    const percentile = values => values.sort((left,right) => left-right)[Math.ceil(values.length*0.95)-1] ?? null;
+    const commands = buckets.map(bucket => {
+      const count = bucket.totals.length;
+      const mean = value => count ? Math.round(value/count) : null;
+      return { count, avg:mean(bucket.sum), p95:percentile(bucket.totals), queue:mean(bucket.queue),
+        execution:bucket.known ? mean(bucket.execution) : null,
+        transfer:bucket.known ? mean(bucket.sum-bucket.queue-bucket.execution) : null };
+    });
+    const count = totals.length;
+    const summary = { commands, last, count, average:count ? Math.round(sum/count) : null, p95:percentile(totals) };
+    this.commandHistory.set(device, { since, end, interval, oldest, summary });
+    return summary;
+  }
+  async dashboard(period="hour", includeConnections=true) {
     const now = Date.now();
-    const [minutes, bins] = new Map([
-      ["day",[10,144]], ["week",[60,168]], ["month",[360,120]],
-    ]).get(period) ?? [1,60];
-    const interval = minutes * 60000;
-    const since = now - bins*interval;
-    const first = Math.floor(since / interval);
-    const start = first * interval;
-    const size = bins+1;
-    const indexOf = time => Math.floor(time/interval)-first;
+    const {step:minutes,interval,from:since,to:end,first,start,size} = range(period,now);
+    const indexOf = time => Math.floor((time+offset*minute)/interval)-first;
     return (await this.list()).map(row => {
       const current = this.seen.get(row.device);
-      const samples = Array.from(this.sql.exec(
-        "SELECT queued,execution,finished,finished-claimed+queued AS total FROM timings WHERE device=? AND finished>=? ORDER BY finished DESC",
-        row.device, since
-      ));
-      const totals = samples.map(s => s.total).sort((a,b) => a-b);
-      const count = totals.length;
+      const summary = this.#commandSummary(row.device, since, end, interval, size, indexOf);
       const network = Array(size).fill(null);
       const cacheKey = row.device + ":" + interval;
-      const currentMinute = Math.floor(now/60000);
-      const readNetwork = (from,to) => Array.from(this.sql.exec(
-        "SELECT CAST(minute / ? AS INTEGER) AS bucket, ROUND(AVG(rtt)) AS rtt FROM network_samples WHERE device=? AND minute BETWEEN ? AND ? GROUP BY bucket",
-        minutes,row.device,from,to
+      const fromMinute=Math.floor(since/minute), toMinute=Math.ceil(end/minute)-1;
+      const readNetwork = (from,to) => from>to?[]:Array.from(this.sql.exec(
+        "SELECT CAST((minute + ?) / ? AS INTEGER) AS bucket, ROUND(AVG(rtt)) AS rtt FROM network_samples WHERE device=? AND minute BETWEEN ? AND ? GROUP BY bucket",
+        offset,minutes,row.device,from,to
       ));
-      // В закрытых интервалах минутные замеры уже не меняются.
-      let history = this.networkHistory.get(cacheKey);
-      const boundary = (first+bins)*minutes;
-      if (history?.boundary !== boundary) {
-        history = {boundary, rows:readNetwork((first+1)*minutes,boundary-1)};
+      const leftEnd=Math.min(toMinute,(first+1)*minutes-offset-1);
+      const rightStart=(first+size-1)*minutes-offset;
+      const innerFrom=leftEnd+1, innerTo=rightStart-1;
+      let history=this.networkHistory.get(cacheKey);
+      if(history?.from!==innerFrom || history?.to!==innerTo){
+        history={from:innerFrom,to:innerTo,rows:readNetwork(innerFrom,innerTo)};
         this.networkHistory.set(cacheKey,history);
       }
-      const edges = [...readNetwork(Math.floor(since/60000),(first+1)*minutes-1),
-        ...readNetwork(boundary,currentMinute)];
-      for (const point of [...history.rows,...edges])
-        network[point.bucket-first] = {rtt:point.rtt};
+      const edges=[...readNetwork(fromMinute,leftEnd),...readNetwork(Math.max(leftEnd+1,rightStart),toMinute)];
+      for(const point of [...history.rows,...edges]){
+        const i=point.bucket-first;
+        if(i>=0&&i<size)network[i]={rtt:point.rtt};
+      }
+      const data = {...row, ...summary, start, interval, since, end, sampledAt:now, network,
+        rtt: current?.rtt, ws: current?.ws && row.notifications };
+      if (!includeConnections) return data;
       const reconnects = Array(size).fill(0);
       const links = Array(24).fill(0);
-      for (const point of this.sql.exec("SELECT opened FROM connections WHERE device=? AND opened>? AND opened<=?",row.device,Math.min(since,now-86400000),now)) {
+      for (const point of this.sql.exec("SELECT opened FROM connections WHERE device=? AND opened>=? AND opened<=?",row.device,Math.min(since,now-86400000),now)) {
         if (point.opened > now-86400000) links[23-Math.floor((now-point.opened)/3600000)]++;
-        if (point.opened > since) reconnects[indexOf(point.opened)]++;
+        if (point.opened >= since && point.opened < end) reconnects[indexOf(point.opened)]++;
       }
       const opens = links.reduce((sum,n) => sum+n,0);
-      const groups = Array.from({length:size}, () => []);
-      for (const sample of samples) if (sample.finished<=now) groups[indexOf(sample.finished)].push(sample);
-      const commands = groups.map(values => {
-        values.sort((a,b) => a.total-b.total);
-        const n = values.length;
-        const mean = fn => n ? Math.round(values.reduce((sum,v)=>sum+fn(v),0)/n) : null;
-        const known = values.every(v => v.execution != null && v.total >= v.queued + v.execution);
-        return {count:n, avg:mean(v=>v.total), p95:values[Math.ceil(n*0.95)-1]?.total ?? null,
-          queue:mean(v=>v.queued), execution:known ? mean(v=>v.execution) : null,
-          transfer:known ? mean(v=>v.total-v.queued-v.execution) : null};
-      });
-      return {...row, start, interval, since, sampledAt:now, network, links, reconnects, commands, opens, rtt: current?.rtt, ws: current?.ws && row.notifications,
-        last: samples[0], count,
-        average: count ? Math.round(totals.reduce((a,b) => a+b, 0)/count) : null,
-        p95: totals[Math.ceil(count*0.95)-1] ?? null };
+      return {...data, links, reconnects, opens};
     });
   }
   webSocketClose(socket,code) { socket.close(1000); }
@@ -175,16 +207,21 @@ export class TerminalHub extends DurableObject {
     const p=this.previews.get(id);
     return {state:job.state,preview:job.state==="claimed" && p?.id===id ? p.preview:null, result:job.result};
   }
-  async list(withSpeed = false, period="hour") {
-    if (withSpeed === true) return this.dashboard(period);
-    const rows = Array.from(this.sql.exec("SELECT * FROM devices"));
-    const pending = Array.from(this.sql.exec("SELECT id,device,state,created FROM jobs WHERE state IN ('queued','claimed') AND created>? ORDER BY created", Date.now()-EXECUTION_TTL));
+  async list(withSpeed = false, period="hour", includeConnections=true) {
+    if (withSpeed === true) return this.dashboard(period, includeConnections);
+    const now = Date.now();
+    const rows = new Map(Array.from(this.sql.exec("SELECT devices.*,paused_devices.id IS NOT NULL AS paused FROM devices LEFT JOIN paused_devices USING(id)"), row => [row.id, row]));
+    const pending = new Map();
+    for (const job of this.sql.exec("SELECT id,device,state,created FROM jobs WHERE (state='queued' AND created>?) OR (state='claimed' AND created>?) ORDER BY created,rowid", now-QUEUE_TTL, now-EXECUTION_TTL)) {
+      if (!pending.has(job.device)) pending.set(job.device, []);
+      pending.get(job.device).push({id:job.id, state:job.state, age_ms:Math.max(0, now-job.created)});
+    }
     return devices.map((id) => {
-      const r = this.seen.get(id) ?? rows.find((x) => x.id === id);
-      const jobs = pending.filter(x=>x.device===id).map(x=>({id:x.id,state:x.state,age_ms:Math.max(0,Date.now()-x.created)}));
+      const r = this.seen.get(id) ?? rows.get(id);
+      const jobs = pending.get(id) ?? [];
       return {
         device: id,
-        online: !!r && Date.now() - r.last_seen < project.timing.offlineMs,
+        online: !!r && now - r.last_seen < project.timing.offlineMs,
         busy: !!r?.busy, build:r?.build ?? null, paused:!!r?.paused, notifications:!!this.ctx.getWebSockets?.(id).length,
         last_seen: r ? new Date(r.last_seen).toISOString() : null,
         pending_job: jobs[0] ?? null, pending_jobs: jobs, capacity:r?.capacity ?? 1,
@@ -193,37 +230,59 @@ export class TerminalHub extends DurableObject {
   }
   async poll(id, busy, admin, info={}, ws=false) {
     const now = Date.now();
-    return this.ctx.storage.transactionSync(() => {
-      if (now - this.lastCleanup >= 60000) {
+    const cleanup = now - this.lastCleanup >= 60000;
+    const uncertain = [];
+    let observation, removedTimings;
+    const job = this.ctx.storage.transactionSync(() => {
+      const prev = this.seen.get(id);
+      const owner = prev ? prev.owner : Array.from(this.sql.exec("SELECT * FROM claim_sessions WHERE device=?", id))[0];
+      const session = typeof info.jobSession === 'string' && SESSION_ID.test(info.jobSession) ? info.jobSession : null;
+      const sequence = Number.isSafeInteger(info.pollSequence) && info.pollSequence > 0 ? info.pollSequence : null;
+      const sameSession = session && owner?.session === session;
+      if (info.pollSequence !== undefined && (!session || sequence == null)) return null;
+      if (sameSession && owner.sequence != null && (sequence == null || sequence <= owner.sequence)) return null;
+      if (session && prev?.session === session && prev.sequence != null && (sequence == null || sequence <= prev.sequence)) return null;
+      if (cleanup) {
         this.expire(now);
         this.sql.exec("DELETE FROM network_samples WHERE minute<?", Math.floor((now-METRICS_TTL)/60000));
-        this.sql.exec("DELETE FROM timings WHERE claimed<?", now-METRICS_TTL);
+        removedTimings = this.sql.exec("DELETE FROM timings WHERE claimed<?", now-METRICS_TTL).rowsWritten;
         this.sql.exec("DELETE FROM connections WHERE opened<?", now-METRICS_TTL);
         this.sql.exec("DELETE FROM jobs WHERE created < ?", now - RESULT_TTL);
         this.sql.exec("DELETE FROM jobs WHERE tool='file_read_chunk' AND state='done' AND created < ?", now - FILE_CHUNK_TTL);
-        this.lastCleanup = now;
       }
-      const prev = this.seen.get(id);
       const state = busy ? 1 : 0;
       const write = !prev || prev.busy !== state || now - prev.persisted >= 20000;
-      // A new agent explicitly reports its process session and current job. Two idle observations
-      // from that session allow recovery of a claim whose result was lost. Never replay it.
+      const wasPaused = prev?.paused ?? !!Array.from(this.sql.exec("SELECT 1 FROM paused_devices WHERE id=?", id)).length;
       const parallel = info.capacity===4 && Array.isArray(info.activeJobIds) && info.activeJobIds.length<=4 &&
+        new Set(info.activeJobIds).size===info.activeJobIds.length &&
         info.activeJobIds.every(id=>typeof id==="string" && SESSION_ID.test(id)) &&
         busy===(info.activeJobIds.length>0) && (info.activeJobIds[0]??null)===info.activeJobId;
-      const idleSession = !busy && (!info.activeJobIds || info.activeJobIds.length===0) && typeof info.jobSession === "string" && SESSION_ID.test(info.jobSession) && info.activeJobId === null ? info.jobSession : null;
-      const proof = Array.from(this.sql.exec("SELECT session,since,checked FROM idle_proofs WHERE device=?",id))[0];
-      if (idleSession && proof?.session !== idleSession) {
-        this.sql.exec("INSERT INTO idle_proofs VALUES (?,?,?,0) ON CONFLICT(device) DO UPDATE SET session=excluded.session,since=excluded.since,checked=0",id,idleSession,now);
-      } else if (!idleSession && proof) {
-        this.sql.exec("DELETE FROM idle_proofs WHERE device=?",id);
+      const legacyIdle = !busy && info.capacity == null && info.activeJobIds == null && info.activeJobId === null;
+      const malformed = (info.capacity === 4 && !parallel) || (info.busy !== undefined && info.busy !== busy) ||
+        (info.paused !== undefined && typeof info.paused !== 'boolean');
+      const paused = info.paused === true || (wasPaused && (info.paused !== false || malformed));
+      const active = parallel ? info.activeJobIds : [];
+      const claims = !prev?.claims || cleanup ? Array.from(this.sql.exec(
+        "SELECT id FROM jobs WHERE device=? AND state='claimed' AND created>?", id, now-EXECUTION_TTL
+      ), row => row.id) : [...prev.claims];
+      if (claims.length && owner?.session && !sameSession) {
+        if (info.paused === true && !wasPaused) {
+          this.sql.exec("INSERT INTO paused_devices VALUES (?)", id);
+          if (prev) observation = {...prev, paused:true};
+        }
+        if (owner.snapshot != null) {
+          this.sql.exec("UPDATE claim_sessions SET snapshot=NULL,since=NULL WHERE device=?", id);
+          if (prev) observation = {...(observation ?? prev), owner:{...owner, snapshot:null, since:null}};
+        }
+        return null;
       }
+      if (paused !== wasPaused) this.sql.exec(paused ? "INSERT INTO paused_devices VALUES (?)" : "DELETE FROM paused_devices WHERE id=?", id);
       const rtt = Number.isSafeInteger(info.rttMs) && info.rttMs >= 0 && info.rttMs < 60000 ? info.rttMs : null;
       const minute = Math.floor(now/60000);
       if (prev?.minute !== minute || (prev?.rtt == null && rtt != null)) {
         this.sql.exec("INSERT OR REPLACE INTO network_samples VALUES (?,?,?)", id, minute, rtt);
       }
-      this.seen.set(id, { id, capacity:parallel?4:1, minute, rtt, ws, capture: info.capture === true, last_seen: now, busy: state, admin, build: typeof info.build==="string" && /^[0-9][a-zA-Z0-9.-]{0,47}$/.test(info.build)?info.build:null, paused:info.paused===true, persisted: write ? now : prev.persisted });
+      observation = { id, owner, claims, session, sequence, capacity:parallel?4:1, minute, rtt, ws, capture: info.capture === true, last_seen: now, busy: state, admin, build: typeof info.build==="string" && /^[0-9][a-zA-Z0-9.-]{0,47}$/.test(info.build)?info.build:null, paused, persisted: write ? now : prev.persisted };
       if (write)
         this.sql.exec(
           "INSERT INTO devices VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET last_seen=excluded.last_seen,busy=excluded.busy",
@@ -231,49 +290,84 @@ export class TerminalHub extends DurableObject {
           now,
           state
         );
-      if (idleSession && proof?.session === idleSession && !proof.checked && now - proof.since >= IDLE_PROOF_MS) {
-        this.sql.exec("UPDATE idle_proofs SET checked=1 WHERE device=?",id);
-        this.sql.exec("UPDATE jobs SET state='uncertain' WHERE device=? AND state='claimed' AND created<=?", id, now - IDLE_PROOF_MS);
-        for (const [key,preview] of this.previews)
-          if (preview.device===id && !Array.from(this.sql.exec("SELECT id FROM jobs WHERE id=? AND state='claimed'",key)).length)
-            this.previews.delete(key);
+      const saveOwner = (snapshot = null, since = null) => {
+        this.sql.exec("INSERT OR REPLACE INTO claim_sessions VALUES (?,?,?,?,?)", id, session, sequence, snapshot, since);
+        observation.owner = {session, sequence, snapshot, since};
+      };
+      const valid = !paused && !malformed && (parallel || legacyIdle)
+        && active.every(jobId => claims.includes(jobId));
+      if (claims.length && (!valid || !sameSession)) {
+        if (sameSession && (owner.snapshot != null || sequence != null)) saveOwner();
+        return null;
       }
-      if (info.paused===true || (busy && (!parallel || info.activeJobIds.length>=4))) return null;
-      const j = Array.from(
+      if (claims.length > active.length) {
+        if (busy && (sequence == null || owner.sequence == null)) {
+          if (owner.snapshot != null) saveOwner();
+          return null;
+        }
+        const snapshot = JSON.stringify([[...claims].sort(), [...active].sort()]);
+        if (snapshot !== owner.snapshot || now - owner.since < IDLE_PROOF_MS) {
+          if (snapshot !== owner.snapshot || sequence != null) saveOwner(snapshot, snapshot === owner.snapshot ? owner.since : now);
+          return null;
+        }
+        for (const jobId of claims) {
+          if (active.includes(jobId)) continue;
+          this.sql.exec("UPDATE jobs SET state='uncertain' WHERE device=? AND id=? AND state='claimed'", id, jobId);
+          uncertain.push(jobId);
+        }
+        observation.claims = [...active];
+        saveOwner();
+      } else if ((claims.length && (owner.snapshot != null || sequence != null)) || paused !== wasPaused) saveOwner();
+      if (paused || malformed || (busy && (!parallel || active.length>=4))) return null;
+      const hint = parallel && info.queueHint === true;
+      const [j, next] = Array.from(
         this.sql.exec(
-          "SELECT id,tool,args,created FROM jobs WHERE device=? AND state='queued' AND created>? ORDER BY created LIMIT 1",
+          "SELECT id,tool,args,created FROM jobs WHERE device=? AND state='queued' AND created>? ORDER BY created,rowid LIMIT 2",
           id,
           now - QUEUE_TTL
         )
-      )[0];
+      );
       if (!j) return null;
-      const running=Array.from(this.sql.exec("SELECT id,tool,args FROM jobs WHERE device=? AND state='claimed'",id));
+      const running=Array.from(this.sql.exec("SELECT id,tool,args FROM jobs WHERE device=? AND state='claimed' AND created>?",id,now-EXECUTION_TTL));
+      if (parallel && running.length !== info.activeJobIds.length) return null;
       if (running.length && (!parallel || running.length>=4 ||
           !running.every(row=>info.activeJobIds.includes(row.id)) ||
           !compatible(j.tool,JSON.parse(j.args),running))) return null;
-      // A poll that hands out work cannot serve as an idle confirmation for that work.
-      if (idleSession || proof) this.sql.exec("DELETE FROM idle_proofs WHERE device=?",id);
+      if (running.length && !sameSession) return null;
+      if (Object.hasOwn(adminTools, j.tool) && admin !== ADMIN_PROTOCOL) return null;
+      if (observation.owner === owner) saveOwner();
+      observation.claims.push(j.id);
       if (Object.hasOwn(adminTools, j.tool)) {
-        if (admin !== ADMIN_PROTOCOL) return null;
         this.sql.exec("UPDATE jobs SET state='claimed',args='{}' WHERE id=?", j.id);
       } else {
         this.sql.exec("UPDATE jobs SET state='claimed' WHERE id=?", j.id);
       }
       this.sql.exec("INSERT INTO timings VALUES (?,?,?,?,NULL,NULL)", j.id, id, now, Math.max(0, now-j.created));
-      return { ...(parallel ? {parallel:true} : {}), id: j.id, tool: j.tool, args: JSON.parse(j.args) };
+      return { ...(parallel ? {parallel:true} : {}), ...(hint ? {more:!!next} : {}),
+        id: j.id, tool: j.tool, args: JSON.parse(j.args) };
     });
+    if (cleanup && removedTimings !== undefined) {
+      this.lastCleanup = now;
+      if (removedTimings) this.commandHistory.clear();
+      for (const current of this.seen.values()) {
+        if (current.claims?.length) current.claims = undefined;
+      }
+    }
+    if (observation) this.seen.set(id, observation);
+    for (const jobId of uncertain) {
+      this.previews.delete(jobId);
+      this.#settle(jobId, null);
+    }
+    return job;
   }
   async finish(id, jobId, result, executionMs) {
-    if (
-      typeof jobId !== "string" ||
-      !Array.isArray(result?.content) ||
-      JSON.stringify(result).length > 1500000
-    )
-      return false;
-    const ok = this.ctx.storage.transactionSync(() => {
+    if (typeof jobId !== "string" || !Array.isArray(result?.content)) return false;
+    const encoded = JSON.stringify(result);
+    if (encoded.length > 1500000) return false;
+    const previous = this.ctx.storage.transactionSync(() => {
       const j = Array.from(
         this.sql.exec(
-          "SELECT id,state FROM jobs WHERE id=? AND device=? AND state IN ('claimed','uncertain','done') AND created>?",
+          "SELECT id,state,tool,created FROM jobs WHERE id=? AND device=? AND state IN ('claimed','uncertain','done') AND created>?",
           jobId,
           id,
           Date.now() - EXECUTION_TTL
@@ -281,36 +375,44 @@ export class TerminalHub extends DurableObject {
       )[0];
       if (!j) return false;
       if (j.state === "claimed" || j.state === "uncertain") {
-        this.sql.exec("UPDATE jobs SET state='done',result=? WHERE id=?", JSON.stringify(result), jobId);
+        this.sql.exec("UPDATE jobs SET state='done',result=? WHERE id=?", encoded, jobId);
         const ms = Number.isSafeInteger(executionMs) && executionMs >= 0 && executionMs <= EXECUTION_TTL ? executionMs : null;
         this.sql.exec("UPDATE timings SET finished=?,execution=? WHERE id=?", Date.now(), ms, jobId);
       }
-      return true;
+      return j;
     });
-    if (ok) this.previews.delete(jobId);
-    if (ok) this.waiters.get(jobId)?.();
-    return ok;
+    if (previous && previous.state !== 'done') {
+      this.commandHistory.delete(id);
+      this.previews.delete(jobId);
+      const current = this.seen.get(id);
+      if (current?.claims) current.claims = current.claims.filter(claim => claim !== jobId);
+      if (this.waiters.has(jobId)) {
+        const expired = previous.tool === 'file_read_chunk' && previous.created < Date.now()-FILE_CHUNK_TTL;
+        this.#settle(jobId, expired ? null : JSON.parse(encoded));
+      }
+    }
+    return !!previous;
   }
   async queue(target, name, args) {
-    const list = await this.list();
     if (!target) {
-      const online = list.filter((x) => x.online);
+      const online = (await this.list()).filter((x) => x.online);
       if (online.length !== 1) throw Error("Select one online device explicitly");
       target = online[0].device;
     }
-    if (list.some(x=>x.device===target && x.paused)) throw Error("Agent paused");
-    if (!list.some((x) => x.device === target && x.online)) throw Error("Device offline: " + target);
     const queued = this.ctx.storage.transactionSync(() => {
+      const now = Date.now();
+      const device = devices.includes(target) && (this.seen.get(target) ??
+        Array.from(this.sql.exec("SELECT last_seen,paused_devices.id IS NOT NULL AS paused FROM devices LEFT JOIN paused_devices USING(id) WHERE devices.id=?", target))[0]);
+      if (device?.paused) throw Error("Agent paused");
+      if (!device || now-device.last_seen >= project.timing.offlineMs) throw Error("Device offline: " + target);
       if (Object.hasOwn(args, "capture_after_ms") && !this.seen.get(target)?.capture)
         throw Error("Для снимка после действия обновите агент");
       if (Object.hasOwn(adminTools, name) && this.seen.get(target)?.admin !== ADMIN_PROTOCOL)
         throw Error("Wait for the updated agent to check in: " + target);
-      this.expire(Date.now());
       const outstanding = Array.from(
         this.sql.exec(
-          "SELECT id,tool,args FROM jobs WHERE device=? AND state IN ('queued','claimed') AND created>? LIMIT 4",
-          target,
-          Date.now() - EXECUTION_TTL
+          "SELECT tool,args FROM jobs WHERE device=? AND state IN ('queued','claimed') AND created>? AND (state='claimed' OR created>?) LIMIT 4",
+          target, now - EXECUTION_TTL, now - QUEUE_TTL
         )
       );
       if (outstanding.length && (outstanding.length >= (this.seen.get(target)?.capacity ?? 1)
@@ -323,7 +425,7 @@ export class TerminalHub extends DurableObject {
         name,
         JSON.stringify(args),
         "queued",
-        Date.now()
+        now
       );
       return id;
     });
@@ -333,30 +435,44 @@ export class TerminalHub extends DurableObject {
     return queued;
   }
   result(id) {
-    return this.ctx.storage.transactionSync(() => {
-      const r = Array.from(this.sql.exec("SELECT state,result FROM jobs WHERE id=?", id))[0];
-      if (r?.state !== "done") return null;
-      return JSON.parse(r.result);
-    });
+    return this.status(id)?.result ?? null;
   }
   async waitResult(id) {
-    const existing = this.result(id);
-    if (existing) return existing;
+    const job = this.status(id);
+    if (!job || !['queued','claimed'].includes(job.state)) return job?.result ?? null;
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.waiters.delete(id);
-        resolve(null);
-      }, project.timing.waitMs);
-      this.waiters.set(id, () => {
+      const listeners = this.waiters.get(id) ?? new Set();
+      this.waiters.set(id, listeners);
+      const deadline = Date.now() + project.timing.waitMs;
+      let timer;
+      const remove = () => {
+        listeners.delete(done);
+        if (!listeners.size) this.waiters.delete(id);
+      };
+      const timeout = () => { remove(); resolve(null); };
+      const done = value => {
         clearTimeout(timer);
-        this.waiters.delete(id);
-        try {
-          resolve(this.result(id));
-        } catch (e) {
-          reject(e);
-        }
-      });
+        resolve(value);
+      };
+      listeners.add(done);
+      if (job.state === 'queued') {
+        const check = () => {
+          let current;
+          try { current = this.status(id); }
+          catch (error) { remove(); reject(error); return; }
+          if (!current || ['expired','cancelled','uncertain'].includes(current.state)) return this.#settle(id, null);
+          if (current.result) return this.#settle(id, current.result);
+          timer = setTimeout(timeout, Math.max(0, deadline-Date.now()));
+        };
+        timer = setTimeout(check, Math.max(0, Date.parse(job.created)+QUEUE_TTL-Date.now()));
+      } else timer = setTimeout(timeout, project.timing.waitMs);
     });
+  }
+  #settle(id, value) {
+    const listeners = this.waiters.get(id);
+    if (!listeners) return;
+    this.waiters.delete(id);
+    for (const done of listeners) done(value);
   }
   expire(now) {
     for (const [device,p] of this.previews) if(now-p.at>EXECUTION_TTL) this.previews.delete(device);
@@ -367,24 +483,35 @@ export class TerminalHub extends DurableObject {
     this.sql.exec("UPDATE jobs SET state='uncertain' WHERE state='claimed' AND created<=?", now - EXECUTION_TTL);
   }
   status(id) {
-    return this.ctx.storage.transactionSync(() => {
-      this.expire(Date.now());
-      const now = Date.now();
-      const row = Array.from(this.sql.exec(
-        "SELECT id,device,tool,state,created,result FROM jobs WHERE id=? AND created>? AND (tool<>'file_read_chunk' OR state<>'done' OR created>=?)",
-        id, now - RESULT_TTL, now - FILE_CHUNK_TTL
-      ))[0];
-      if (!row) return null;
-      const result = row.state === "done" ? JSON.parse(row.result) : null;
-      return { id: row.id, device: row.device, tool: row.tool,
-        state: row.state === "done" ? (result?.isError ? "failed" : "succeeded") : row.state,
-        created: new Date(row.created).toISOString(), result };
-    });
+    const now = Date.now();
+    const row = Array.from(this.sql.exec(
+      "SELECT id,device,tool,state,created,result FROM jobs WHERE id=? AND created>? AND (tool<>'file_read_chunk' OR state<>'done' OR created>=?)",
+      id, now - RESULT_TTL, now - FILE_CHUNK_TTL
+    ))[0];
+    if (!row) return null;
+    if (row.state === 'queued' && row.created <= now - QUEUE_TTL) {
+      this.sql.exec("UPDATE jobs SET state='expired',args=CASE WHEN tool='file_write_chunk' THEN '{}' ELSE args END WHERE id=? AND state='queued'", id);
+      row.state = 'expired';
+      this.#settle(id, null);
+    } else if (row.state === 'claimed' && row.created <= now - EXECUTION_TTL) {
+      this.sql.exec("UPDATE jobs SET state='uncertain' WHERE id=? AND state='claimed'", id);
+      row.state = 'uncertain';
+      this.previews.delete(id);
+      const current = this.seen.get(row.device);
+      if (current) current.claims = undefined;
+      this.#settle(id, null);
+    }
+    const result = row.state === "done" ? JSON.parse(row.result) : null;
+    return { id: row.id, device: row.device, tool: row.tool,
+      state: row.state === "done" ? (result?.isError ? "failed" : "succeeded") : row.state,
+      created: new Date(row.created).toISOString(), result };
   }
   async cancel(id) {
-    return this.ctx.storage.transactionSync(() => {
-      this.sql.exec("UPDATE jobs SET state='cancelled',args='{}' WHERE id=? AND state='queued'", id);
-      return Array.from(this.sql.exec("SELECT state FROM jobs WHERE id=?", id))[0]?.state === "cancelled";
+    const state = this.ctx.storage.transactionSync(() => {
+      this.sql.exec("UPDATE jobs SET state=CASE WHEN created<=? THEN 'expired' ELSE 'cancelled' END,args='{}' WHERE id=? AND state='queued'", Date.now()-QUEUE_TTL, id);
+      return Array.from(this.sql.exec("SELECT state FROM jobs WHERE id=?", id))[0]?.state;
     });
+    if (state === 'cancelled' || state === 'expired') this.#settle(id, null);
+    return state === 'cancelled';
   }
 }

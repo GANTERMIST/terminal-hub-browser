@@ -5,3 +5,4 @@ __pycache__/
 *.log
 .dev.vars
 installer/payload.zip
+/.release-preflight-*/

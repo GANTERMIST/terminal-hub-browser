@@ -1,0 +1,8 @@
+{
+  "devices": ["ar", "al13"],
+  "hubTools": ["list_devices"],
+  "actions": ["call_local_mcp"],
+  "diagnostics": ["git_version"],
+  "localTools": {"terminal": ["run_command"]},
+  "blockedCommands": ["fixture-denied"]
+}
