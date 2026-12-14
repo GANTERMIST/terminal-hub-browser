@@ -1,4 +1,4 @@
-import { plot, combined } from "./charts.mjs";
+import { plot, combined, periods } from "./charts.mjs";
 import { hash, valid } from "./auth.mjs";
 import { hub } from "./http.mjs";
 import { quota, localTime } from "./usage.mjs";
@@ -23,6 +23,7 @@ function redirect(token = "") {
 }
 
 const refresh = `
+const period=new URL(location.href).searchParams.get("period")||"hour";
 const view = document.querySelector("#view");
 const statusLine = document.querySelector("#status");
 let timer, controller;
@@ -33,7 +34,7 @@ async function update() {
   controller = task;
   const limit = setTimeout(() => task.abort(),10000);
   try {
-    const response = await fetch("/dashboard?fragment=1",{cache:"no-store",signal:task.signal,redirect:"error"});
+    const response = await fetch("/dashboard?fragment=1&period="+encodeURIComponent(period),{cache:"no-store",signal:task.signal,redirect:"error"});
     if (response.status === 401) {
       view.replaceChildren();
       location.replace("/");
@@ -89,6 +90,10 @@ function page(content, status = 200, live = false) {
   section{min-width:0}.grid{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
   #chart{margin:12px 0 20px}#chart h2{margin:0}
   canvas{display:block;width:100%;height:clamp(220px,34vh,340px);margin:18px 0;cursor:crosshair;touch-action:pan-y}
+  #chart nav{display:flex;flex-wrap:wrap;gap:4px;margin-top:18px;background:#0c1719;padding:4px;border-radius:12px;width:fit-content;max-width:100%}
+  #chart nav a{color:#b5cbcd;background:none;border:0;padding:8px clamp(5px,1.5vw,18px);font-size:14px;text-align:center}
+  #chart nav a:hover{background:#264244}#chart nav [aria-current=page]{color:#122629;background:#97edcf}
+  @media(max-width:430px){#chart nav{width:100%;display:grid;grid-template-columns:1fr 1fr}}
   #devices{display:flex;gap:6px}#devices [aria-pressed=true]{background:#97edcf;color:#102624}
   #legend{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(175px,100%),1fr));gap:7px;margin:14px 0}
   #legend button{font-size:13px;text-align:left;padding:9px 12px;border-left:4px solid var(--tone);font-variant-numeric:tabular-nums}
@@ -107,11 +112,11 @@ function login(error = false) {
     <button>Войти</button></form><small>Сеанс действует 30 минут.</small></section>`, error ? 401 : 200);
 }
 
-function speed(rows) {
+function speed(rows,period) {
   if (rows.some(row => row.count == null)) return "<p>Замеры скорости станут доступны после обновления очереди.</p>";
   const ms = value => Number.isFinite(value) ? value.toLocaleString("ru-RU") + " мс" : "нет данных";
   const metric = (name, value) => `<div class="row"><small>${name}</small><b>${value}</b></div>`;
-  return `<h2 style="margin-top:24px">Скорость за последний час</h2><div class="grid">${rows.map(r => {
+  return `<h2 style="margin-top:24px">Скорость · ${periods[period][1].toLowerCase()}</h2><div class="grid">${rows.map(r => {
     const last = r.last;
     const transfer = last && last.execution != null ? last.total - last.queued - last.execution : null;
     return `<section><h2 class="row">${escape(r.device.toUpperCase())}<i class="on">${!r.online ? "Нет связи" : r.ws ? "WebSocket" : "HTTPS"}</i></h2>
@@ -166,11 +171,13 @@ export async function panel(req, env) {
   const fragment = pathname === "/dashboard" && new URL(req.url).searchParams.get("fragment") === "1";
   if (!token || !await store.hasPanel(await digest(token)))
     return fragment ? new Response(null,{status:401,headers}) : login();
+  const requested = new URL(req.url).searchParams.get("period");
+  const period = Object.hasOwn(periods,requested) ? requested : "hour";
   const history = [];
-  const [usage, rows] = await Promise.all([quota(env,new Date(),history), hub(env).list(true)]);
-  const body = `${combined(rows,history,escape)}<div class="grid">${usage}${devices(rows)}</div>${speed(rows)}
+  const [usage, rows] = await Promise.all([quota(env,new Date(),history), hub(env).list(true,period)]);
+  const body = `${combined(rows,history,escape,period)}<div class="grid">${usage}${devices(rows)}</div>${speed(rows,period)}
     <footer><span>Обновлено · ${localTime(new Date().toISOString())} · Екатеринбург<br>Квота измеряется каждые 10 минут, пока AR в сети.</span>
-    <a href="/">Обновить</a></footer>`;
+    <a href="?period=${period}">Обновить</a></footer>`;
   if (fragment) return new Response(body,{headers:{...headers,"X-Hub-View":"1"}});
   return page(`<header>${brand}<form action="/logout" method="post"><button>Выйти</button></form></header>
     <div class="row"><h1>Обзор</h1><small id="status" role="status">Автообновление каждые 15 с</small></div>

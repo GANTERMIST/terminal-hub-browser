@@ -9,6 +9,7 @@ const IDLE_PROOF_MS = Math.max(10000, 2 * project.timing.pollMs);
 const SESSION_ID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const EXECUTION_TTL = 2 * 60 * 60_000;
 const RESULT_TTL = 24 * 60 * 60_000;
+const METRICS_TTL = 30 * 86400000;
 const FILE_CHUNK_TTL = 10 * 60_000;
 
 export class TerminalHub extends DurableObject {
@@ -19,10 +20,14 @@ export class TerminalHub extends DurableObject {
     this.seen = new Map();
     this.waiters = new Map();
     this.lastCleanup = 0;
+    this.networkHistory = new Map();
     this.sql.exec("CREATE TABLE IF NOT EXISTS network_samples (device TEXT, minute INTEGER, rtt INTEGER, PRIMARY KEY(device,minute))");
     this.sql.exec("CREATE TABLE IF NOT EXISTS timings (id TEXT PRIMARY KEY, device TEXT, claimed INTEGER, queued INTEGER, finished INTEGER, execution INTEGER)");
     this.sql.exec("CREATE INDEX IF NOT EXISTS timings_device_finished ON timings(device,finished)");
     this.sql.exec("CREATE TABLE IF NOT EXISTS connections (device TEXT, opened INTEGER)");
+    this.sql.exec("CREATE INDEX IF NOT EXISTS connections_opened ON connections(opened)");
+    this.sql.exec("CREATE INDEX IF NOT EXISTS timings_claimed ON timings(claimed)");
+    this.sql.exec("CREATE INDEX IF NOT EXISTS network_minute ON network_samples(minute)");
     this.sql.exec(
       "CREATE TABLE IF NOT EXISTS devices (id TEXT PRIMARY KEY,last_seen INTEGER NOT NULL,busy INTEGER NOT NULL)"
     );
@@ -75,31 +80,52 @@ export class TerminalHub extends DurableObject {
     } else return socket.close(1008, "Unsupported path");
     socket.send(JSON.stringify({seq, response}));
   }
-  async dashboard() {
+  async dashboard(period="hour") {
     const now = Date.now();
+    const [minutes, bins] = new Map([
+      ["day",[10,144]], ["week",[60,168]], ["month",[360,120]],
+    ]).get(period) ?? [1,60];
+    const interval = minutes * 60000;
+    const since = now - bins*interval;
+    const first = Math.floor(since / interval);
+    const start = first * interval;
+    const size = bins+1;
+    const indexOf = time => Math.floor(time/interval)-first;
     return (await this.list()).map(row => {
       const current = this.seen.get(row.device);
       const samples = Array.from(this.sql.exec(
         "SELECT queued,execution,finished,finished-claimed+queued AS total FROM timings WHERE device=? AND finished>=? ORDER BY finished DESC",
-        row.device, now - 3600000
+        row.device, since
       ));
       const totals = samples.map(s => s.total).sort((a,b) => a-b);
       const count = totals.length;
-      const minute = Math.floor(now / 60000);
-      const network = Array(60).fill(null);
-      for (const point of this.sql.exec("SELECT minute,rtt FROM network_samples WHERE device=? AND minute BETWEEN ? AND ?",row.device,minute-59,minute))
-        network[point.minute-minute+59] = {rtt:point.rtt};
-      const reconnects = Array(60).fill(0);
+      const network = Array(size).fill(null);
+      const cacheKey = row.device + ":" + interval;
+      const currentMinute = Math.floor(now/60000);
+      const readNetwork = (from,to) => Array.from(this.sql.exec(
+        "SELECT CAST(minute / ? AS INTEGER) AS bucket, ROUND(AVG(rtt)) AS rtt FROM network_samples WHERE device=? AND minute BETWEEN ? AND ? GROUP BY bucket",
+        minutes,row.device,from,to
+      ));
+      // В закрытых интервалах минутные замеры уже не меняются.
+      let history = this.networkHistory.get(cacheKey);
+      const boundary = (first+bins)*minutes;
+      if (history?.boundary !== boundary) {
+        history = {boundary, rows:readNetwork((first+1)*minutes,boundary-1)};
+        this.networkHistory.set(cacheKey,history);
+      }
+      const edges = [...readNetwork(Math.floor(since/60000),(first+1)*minutes-1),
+        ...readNetwork(boundary,currentMinute)];
+      for (const point of [...history.rows,...edges])
+        network[point.bucket-first] = {rtt:point.rtt};
+      const reconnects = Array(size).fill(0);
       const links = Array(24).fill(0);
-      for (const point of this.sql.exec("SELECT opened FROM connections WHERE device=? AND opened>? AND opened<=?",row.device,now-86400000,now)) {
-        links[23-Math.floor((now-point.opened)/3600000)]++;
-        const index = 59 + Math.floor(point.opened/60000) - minute;
-        if (index >= 0) reconnects[index]++;
+      for (const point of this.sql.exec("SELECT opened FROM connections WHERE device=? AND opened>? AND opened<=?",row.device,Math.min(since,now-86400000),now)) {
+        if (point.opened > now-86400000) links[23-Math.floor((now-point.opened)/3600000)]++;
+        if (point.opened > since) reconnects[indexOf(point.opened)]++;
       }
       const opens = links.reduce((sum,n) => sum+n,0);
-      const groups = Array.from({length:30}, () => []);
-      for (const sample of samples)
-        groups[Math.max(0,29-Math.floor((now-sample.finished)/120000))].push(sample);
+      const groups = Array.from({length:size}, () => []);
+      for (const sample of samples) if (sample.finished<=now) groups[indexOf(sample.finished)].push(sample);
       const commands = groups.map(values => {
         values.sort((a,b) => a.total-b.total);
         const n = values.length;
@@ -109,7 +135,7 @@ export class TerminalHub extends DurableObject {
           queue:mean(v=>v.queued), execution:known ? mean(v=>v.execution) : null,
           transfer:known ? mean(v=>v.total-v.queued-v.execution) : null};
       });
-      return {...row, sampledAt:now, network, links, reconnects, commands, opens, rtt: current?.rtt, ws: current?.ws && row.notifications,
+      return {...row, start, interval, since, sampledAt:now, network, links, reconnects, commands, opens, rtt: current?.rtt, ws: current?.ws && row.notifications,
         last: samples[0], count,
         average: count ? Math.round(totals.reduce((a,b) => a+b, 0)/count) : null,
         p95: totals[Math.ceil(count*0.95)-1] ?? null };
@@ -130,8 +156,8 @@ export class TerminalHub extends DurableObject {
     const p=this.previews.get(job.device);
     return {state:job.state,preview:job.state==="claimed" && p?.id===id ? p.preview:null, result:job.result};
   }
-  async list(withSpeed = false) {
-    if (withSpeed === true) return this.dashboard();
+  async list(withSpeed = false, period="hour") {
+    if (withSpeed === true) return this.dashboard(period);
     const rows = Array.from(this.sql.exec("SELECT * FROM devices"));
     const pending = Array.from(this.sql.exec("SELECT id,device,state,created FROM jobs WHERE state IN ('queued','claimed') AND created>? ORDER BY created", Date.now()-EXECUTION_TTL));
     return devices.map((id) => {
@@ -151,9 +177,9 @@ export class TerminalHub extends DurableObject {
     return this.ctx.storage.transactionSync(() => {
       if (now - this.lastCleanup >= 60000) {
         this.expire(now);
-        this.sql.exec("DELETE FROM network_samples WHERE minute<?", Math.floor(now/60000)-59);
-        this.sql.exec("DELETE FROM timings WHERE claimed<?", now-RESULT_TTL);
-        this.sql.exec("DELETE FROM connections WHERE opened<?", now-RESULT_TTL);
+        this.sql.exec("DELETE FROM network_samples WHERE minute<?", Math.floor((now-METRICS_TTL)/60000));
+        this.sql.exec("DELETE FROM timings WHERE claimed<?", now-METRICS_TTL);
+        this.sql.exec("DELETE FROM connections WHERE opened<?", now-METRICS_TTL);
         this.sql.exec("DELETE FROM jobs WHERE created < ?", now - RESULT_TTL);
         this.sql.exec("DELETE FROM jobs WHERE tool='file_read_chunk' AND state='done' AND created < ?", now - FILE_CHUNK_TTL);
         this.lastCleanup = now;

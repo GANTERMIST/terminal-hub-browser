@@ -206,3 +206,37 @@ test("Графики сохраняют пропуски, нули и грани
   assert.equal(series[5].at(-1),0);
   assert.equal(series[10].at(-1),99970);
 });
+
+test("Час, сутки, неделя и 30 дней ограничивают данные, сохраняя историю после очистки команд",async()=>{
+  const {h,db}=setup();
+  const {chartData}=await import("../worker/charts.mjs");
+  const now=Date.now();
+  const day=86400000;
+  for(const [i,age] of [0,0.5,4,20,31].entries()){
+    const at=now-age*day-1000;
+    db.prepare("INSERT INTO timings VALUES (?,?,?,?,?,?)").run(String(i),"ar",at-150,100,at,50);
+    db.prepare("INSERT INTO network_samples VALUES (?,?,?)").run("ar",Math.floor(at/60000),80);
+  }
+  await h.poll("ar",false,1,{rttMs:90});
+  for(const [period,count,minutes,length] of [["hour",1,1,61],["day",2,10,145],["week",3,60,169],["month",4,360,121],["other",1,1,61]]){
+    const row=(await h.list(true,period)).find(r=>r.device==="ar");
+    assert.equal(row.count,count);
+    assert.equal(row.interval,minutes*60000);
+    assert.equal(row.network.length,length);
+    assert.equal(row.average,250);
+    const data=chartData(row,[[now-20*day,30],[now,60]]);
+    assert.equal(data.series[1].reduce((a,b)=>a+(b??0),0),count);
+    assert.equal(data.series[9].includes(30),period==="month");
+    assert.equal(data.series[10].at(-1),99940);
+  }
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM timings").get().n,4);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM network_samples WHERE minute<?").get(Math.floor((now-30*day)/60000)).n,0);
+});
+
+test("Квота принимает старые и новые замеры при смене суток",async()=>{
+  const now=new Date("2026-12-14T00:05:00Z");
+  const points=[];
+  const prev=Date.parse("2026-12-13T23:50:00Z")/1000;
+  await quota({OAUTH_KV:{get:async()=>({at:now.toISOString(),used:4,history:[{at:prev,used:20},{slot:0,used:3}]})}},now,points);
+  assert.deepEqual(points,[[prev*1000,20],[Date.parse("2026-12-14T00:00:00Z"),3],[now.getTime(),4]]);
+});
