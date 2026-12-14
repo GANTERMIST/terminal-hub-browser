@@ -1,0 +1,173 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { hash } from '../worker/auth.mjs';
+import { panel } from '../worker/panel.mjs';
+
+const origin = 'https://panel.invalid';
+const key = 'a'.repeat(64);
+const fragment = '/dashboard?fragment=1&period=week';
+
+async function fixture(rows = []) {
+  const sessions = new Map();
+  const reads = [];
+  const objects = new Map([
+    ['terminal-hub-panel-v1', {
+      async openPanel(id, expires) { sessions.set(id, expires); },
+      async hasPanel(id) { return sessions.get(id) > Date.now(); },
+      async closePanel(id) { sessions.delete(id); },
+    }],
+    ['private-terminal-hub-v1', {
+      async list(...args) { reads.push(args); return rows; },
+    }],
+  ]);
+  const env = {
+    OWNER_HASH: await hash(key),
+    HUB: { idFromName: name => name, get: id => objects.get(id) },
+    OAUTH_KV: { async get() {
+      reads.push('quota');
+      return { at: new Date().toISOString(), used: 73291 };
+    } },
+  };
+  const request = (path, init) => panel(new Request(origin + path, init), env);
+  const post = (path, body, headers = {}) => request(path, {
+    method: 'POST', headers: { Origin: origin, ...headers }, body,
+  });
+  const login = async () => {
+    const start = Date.now();
+    const response = await post('/login', new URLSearchParams({ key }));
+    assert.equal(response.status, 303);
+    assert.equal(response.headers.get('Location'), '/');
+    const cookie = response.headers.get('Set-Cookie');
+    const [pair, ...flags] = cookie.split(/;\s*/);
+    assert.match(pair, /^__Host-hub=[a-f0-9-]{36}$/);
+    for (const flag of ['Secure', 'HttpOnly', 'SameSite=Strict', 'Path=/', 'Max-Age=1800'])
+      assert.ok(flags.includes(flag), flag);
+    assert.doesNotMatch(cookie, /;\s*domain=/i);
+    const [id, expires] = [...sessions][0];
+    assert.match(id, /^[a-f0-9]{64}$/);
+    assert.ok(expires >= start + 1800000 && expires <= Date.now() + 1800000);
+    return { Cookie: pair };
+  };
+  return { request, post, login, sessions, reads };
+}
+
+function checkHeaders(response) {
+  const h = response.headers;
+  assert.match(h.get('Cache-Control'), /\bprivate\b/i);
+  assert.match(h.get('Cache-Control'), /\bno-store\b/i);
+  assert.match(h.get('Content-Type'), /^text\/html;\s*charset=utf-8/i);
+  assert.equal(h.get('X-Content-Type-Options'), 'nosniff');
+  assert.match(h.get('Referrer-Policy'), /^(same-origin|no-referrer)$/);
+  assert.match(h.get('X-Robots-Tag'), /\bnoindex\b/);
+  const csp = h.get('Content-Security-Policy').split(';').map(item => item.trim());
+  for (const rule of ["default-src 'none'", "frame-ancestors 'none'", "form-action 'self'", "base-uri 'none'"])
+    assert.ok(csp.includes(rule), rule);
+}
+
+test('Гость видит форму входа, приватный фрагмент не выдаётся', async () => {
+  const { request, reads } = await fixture();
+  for (const path of ['/', '/dashboard']) {
+    const response = await request(path);
+    assert.equal(response.status, 200);
+    checkHeaders(response);
+    const html = await response.text();
+    assert.match(html, /<form\b(?=[^>]*method="post")[^>]*action="\/login"/i);
+    assert.match(html, /<input\b(?=[^>]*name="key")[^>]*type="password"/i);
+    assert.doesNotMatch(html, /role="alert"/);
+  }
+  const denied = await request(fragment);
+  assert.equal(denied.status, 401);
+  checkHeaders(denied);
+  assert.equal(denied.headers.has('X-Hub-View'), false);
+  assert.equal(await denied.text(), '');
+  assert.deepEqual(reads, []);
+});
+
+test('Неверный ключ и неподдерживаемый формат не открывают сеанс', async () => {
+  const { post, sessions, reads } = await fixture();
+  const wrong = 'b'.repeat(64);
+  for (const body of [new URLSearchParams({ key: wrong }), JSON.stringify({ key })]) {
+    const response = await post('/login', body);
+    assert.equal(response.status, 401);
+    checkHeaders(response);
+    assert.equal(response.headers.has('Set-Cookie'), false);
+    const html = await response.text();
+    assert.match(html, /role="alert"/);
+    assert.ok(!html.includes(key) && !html.includes(wrong));
+  }
+  assert.equal(sessions.size, 0);
+  assert.deepEqual(reads, []);
+});
+
+test('Вход и выход требуют POST с того же источника', async () => {
+  const { request, post, sessions } = await fixture();
+  for (const path of ['/login', '/logout']) {
+    assert.equal((await request(path)).status, 405);
+    const body = new URLSearchParams({ key });
+    assert.equal((await request(path, { method: 'POST', body })).status, 403);
+    assert.equal((await post(path, body, { Origin: 'https://other.invalid' })).status, 403);
+  }
+  assert.equal(sessions.size, 0);
+});
+
+test('После входа панель показывает данные, фрагмент учитывает выбранный период', async context => {
+  context.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 15, 12) });
+  const { request, login, reads } = await fixture([
+    { device: 'alpha42', online: true, count: 831, average: 827, rtt: 419 },
+    { device: 'beta58', online: false },
+  ]);
+  const headers = await login();
+  for (const path of ['/', fragment]) {
+    const response = await request(path, { headers });
+    assert.equal(response.status, 200);
+    checkHeaders(response);
+    const html = await response.text();
+    const visible = html.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, '').replace(/<[^>]*>/g, ' ');
+    assert.match(visible, /alpha42/i);
+    assert.match(visible, /beta58/i);
+    for (const metric of ['831', '827', '419', '73291']) assert.ok(visible.replace(/\s/g, '').includes(metric), metric);
+    if (path === fragment) {
+      assert.equal(response.headers.get('X-Hub-View'), '1');
+      assert.doesNotMatch(html, /<(?:html|script)\b/i);
+    } else {
+      assert.match(html, /<form\b(?=[^>]*method="post")[^>]*action="\/logout"/i);
+      const csp = response.headers.get('Content-Security-Policy');
+      const nonce = csp.match(/script-src 'nonce-([^']+)'/)[1];
+      assert.ok(html.includes('nonce="' + nonce + '"'));
+      assert.match(csp, /connect-src 'self'/);
+    }
+  }
+  assert.deepEqual(reads.filter(Array.isArray).at(-1), [true, 'week', false]);
+});
+
+test('Имя устройства со специальными символами выводится текстом', async () => {
+  const { request, login } = await fixture([{ device: 'desk<sample>&lab', online: true }]);
+  const response = await request(fragment, { headers: await login() });
+  assert.equal(response.status, 200);
+  const html = await response.text();
+  assert.doesNotMatch(html, /<sample>/i);
+  assert.match(html, /desk&(?:lt|#60);sample&(?:gt|#62);&(?:amp|#38);lab/i);
+});
+
+test('При пустом списке устройств фрагмент остаётся доступным', async () => {
+  const { request, login, reads } = await fixture();
+  const response = await request(fragment, { headers: await login() });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('X-Hub-View'), '1');
+  assert.deepEqual(reads.filter(Array.isArray), [[true, 'week', false]]);
+  const html = await response.text();
+  assert.match(html, /\S/);
+  assert.doesNotMatch(html, /\b(?:NaN|undefined)\b/);
+});
+
+test('Выход закрывает сеанс и прекращает доступ к данным', async () => {
+  const { login, post, request, sessions, reads } = await fixture();
+  const headers = await login();
+  const response = await post('/logout', null, headers);
+  assert.equal(response.status, 303);
+  assert.equal(response.headers.get('Location'), '/');
+  assert.match(response.headers.get('Set-Cookie'), /^__Host-hub=;.*\bMax-Age=0\b/i);
+  assert.equal(sessions.size, 0);
+  assert.equal((await request(fragment, { headers })).status, 401);
+  assert.deepEqual(reads, []);
+});

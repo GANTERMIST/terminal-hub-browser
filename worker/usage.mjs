@@ -24,10 +24,10 @@ export async function quota(env, now = new Date(), history = []) {
   }
   return `<section class="quota">
     <div class="row"><h2>Квота Workers</h2><small>Сброс в 05:00</small></div>
-    <div class="quota-main"><strong>${today ? format.format(sample.used) : "—"}</strong><span>из 100 000 запросов использовано</span></div>
-    <div class="quota-track" role="progressbar" aria-label="Использованная квота Workers" aria-valuemin="0" aria-valuemax="100000" aria-valuenow="${today ? sample.used : 0}"><span style="width:${percent}%"></span></div>
-    <div class="row"><small>Осталось · ${today ? format.format(left) : "нет данных"}</small><small>Замер · ${valid ? date.format(stamp) : "нет данных"}</small></div>
-    ${!today ? '<p class="warn">За текущие сутки замера пока нет.</p>' : ""}
+    <div class="quota-main"><strong>${today ? format.format(sample.used) : "—"}</strong><span>из 100 000 запросов</span></div>
+    <div class="quota-track" role="progressbar" aria-label="Использованная квота Workers" aria-valuemin="0" aria-valuemax="100000" ${today ? `aria-valuenow="${Math.min(100000,sample.used)}"` : 'aria-valuetext="Нет замера"'}><span style="width:${percent}%"></span></div>
+    ${valid ? `<div class="row">${today ? `<small>Осталось ${format.format(left)}</small>` : ""}<small>Замер ${date.format(stamp)}</small></div>` : ""}
+    ${!today ? '<p class="warn">За сегодня пока нет замера.</p>' : ""}
     ${today && now - stamp > 1200000 ? '<p class="warn">Данные устарели. Проверьте сбор статистики на AR.</p>' : ""}
   </section>`;
 }

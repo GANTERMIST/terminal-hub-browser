@@ -1,8 +1,8 @@
-import { range, localInput } from "./range.mjs";
+import { range, localInput, duration } from "./range.mjs";
 const metrics = [
-  ["Отклик"," мс","#76e8c4"],
-  ["Команды","","#7cbfff"],
-  ["Среднее время"," мс","#ffbf68"],
+  ["Отклик"," мс","#ffb693"],
+  ["Команды","","#83baff"],
+  ["Среднее время"," мс","#77dfc5"],
 ];
 
 export const periods = {
@@ -32,30 +32,37 @@ export function chartData(row) {
 
 export function combined(rows, history, escape, chosen=range("hour")) {
   const data = rows.map(chartData);
-  const {period,from,to,fixed,minutes}=chosen;
+  const {period,from,to,fixed}=chosen;
+  const minutes = fixed ? chosen.minutes : duration(period);
   const title=fixed?"Выбранный отрезок":periods[period]?.[1]??"Последние "+minutes+" мин.";
   const step=(rows[0]?.interval??chosen.interval)/60000+" мин.";
   return `<section id="chart" data-values="${escape(JSON.stringify(data))}" data-range="${escape(JSON.stringify(chosen))}">
-    <div class="row"><h2>${title}</h2><div id="devices">${rows.map((r,i)=>`<button data-index="${i}">${escape(r.device.toUpperCase())}</button>`).join("")}</div></div>
-    <nav aria-label="Период графика">${Object.entries(periods).map(([id,[label]])=>`<a href="?period=${id}" ${!fixed&&id===period?'aria-current="page"':""}>${label}</a>`).join("")}</nav>
+    <div class="row"><h2>${title}</h2><div id="devices" role="group" aria-label="Устройство на графике">${rows.map((r,i)=>`<button translate="no" data-index="${i}">${escape(r.device.toUpperCase())}</button>`).join("")}</div></div>
+    <div class="controls">
+      <nav aria-label="Период графика">${Object.entries(periods).map(([id,[label]])=>`<a href="?period=${id}" ${!fixed&&id===period?'aria-current="page"':""}>${label}</a>`).join("")}</nav>
+      <div class="scale"><button data-zoom="1.5" aria-label="Уменьшить масштаб">−</button><button data-zoom="0.67" aria-label="Увеличить масштаб">+</button></div>
+    </div>
     <details class="range-settings">
-      <summary>Другой период</summary>
+      <summary>Выбрать даты или длительность</summary>
       <div class="range-tools">
         <form id="duration-form">
-          <label>Длительность <input name="period" type="text" value="${minutes}m" placeholder="90m, 2h, 3d" required maxlength="24"></label>
+          <label>Длительность <input name="period" type="text" value="${minutes}m" autocomplete="off" spellcheck="false" placeholder="90м, 2ч, 3д…" required maxlength="24"></label>
           <button type="submit">Применить</button>
         </form>
         <form id="range-form">
-          <label>С <input name="fromLocal" type="datetime-local" value="${localInput(from)}" required></label>
-          <label>По <input name="toLocal" type="datetime-local" value="${localInput(to)}" required></label>
+          <label>С (UTC+5) <input name="fromLocal" type="datetime-local" autocomplete="off" value="${localInput(from)}" required></label>
+          <label>По (UTC+5) <input name="toLocal" type="datetime-local" autocomplete="off" value="${localInput(to)}" required></label>
           <button type="submit">Применить</button>
         </form>
       </div>
     </details>
-    <small class="chart-hint">Шкала относительная · шаг ${step} · масштаб колёсиком · отрезок выделением</small>
-    <canvas tabindex="0" aria-label="Динамика за выбранный период. Стрелками выберите интервал."></canvas>
-    <div class="row"><b id="moment"></b></div>
-    <div id="legend">${metrics.map(([name,unit,color],i)=>`<button data-metric="${i}" data-unit="${unit}" style="--tone:${color}"><span>${name}</span><b></b></button>`).join("")}</div>
+    ${fixed ? `<small class="dates">${localInput(from).replace("T"," ")} — ${localInput(to).replace("T"," ")} (UTC+5)</small>` : ""}
+    <div class="plot"><canvas tabindex="0" aria-label="Динамика за выбранный период. Стрелками выберите интервал, Escape вернёт последние замеры."></canvas>
+      <p id="empty-chart" hidden></p>
+    </div>
+    <div class="row"><b id="moment" aria-live="polite"></b>${fixed ? '<button data-live>К текущему времени</button>' : ''}</div>
+    <div id="legend" role="group" aria-label="Показатели на графике">${metrics.map(([name,unit,color],i)=>`<button data-metric="${i}" data-unit="${unit}" style="--tone:${color}"><span>${name}</span><b></b></button>`).join("")}</div>
+    <small class="chart-hint">Каждая линия в % от своего максимума. Шаг ${step}</small>
   </section>`;
 }
 
@@ -99,14 +106,14 @@ function draw(){
   const x=i=>38+(width-52)*(start+i*interval-from)/span;
   const y=v=>12+(height-42)*(1-v);
   ctx.font="12px system-ui";
-  ctx.fillStyle="#afc4c6";
-  ctx.strokeStyle="#324548";
+  ctx.fillStyle="#acafbf";
+  ctx.strokeStyle="#343643";
   for(const v of [0,.25,.5,.75,1]){
     ctx.fillText(v*100+"%",0,y(v)+4);
     ctx.beginPath();ctx.moveTo(38,y(v));ctx.lineTo(width-14,y(v));ctx.stroke();
   }
   const stamp=i=>(interval>60000?dayLabel.format(start+i*interval)+" ":"")+clock.format(start+i*interval);
-  const maxTicks=Math.max(2,Math.floor((width-52)/95));
+  const maxTicks=Math.max(span>86400000?2:3,Math.floor((width-52)/(span>86400000?95:60)));
   const tickMinutes=[1,2,5,10,15,30,60,120,180,360,720,1440,2880,10080].find(m=>m*60000>=span/maxTicks&&m*60000>=interval)||10080;
   const tick=tickMinutes*60000, shift=18000000;
   for(let date=Math.ceil((from+shift)/tick)*tick-shift;date<=to;date+=tick){
@@ -115,33 +122,40 @@ function draw(){
     ctx.fillText(label,left,height-6);
   }
   chart.querySelectorAll("[data-index]").forEach((b,i)=>b.setAttribute("aria-pressed",String(selected===i)));
-  chart.querySelector("#moment").textContent=cursor===null?"Последние замеры":stamp(cursor);
+  const moment=chart.querySelector("#moment");
+  const caption=cursor===null?"Последние замеры":stamp(cursor);
+  if(moment.textContent!==caption) moment.textContent=caption;
+  let hasData=false;
   chart.querySelectorAll("[data-metric]").forEach((b,j)=>{
     const values=series[j];
     const visible=values.filter((v,i)=>Number.isFinite(v)&&start+i*interval>=from-interval/2&&start+i*interval<=to+interval/2);
     const max=Math.max(1,...visible);
-    const step=j>=9?Math.max(1,Math.round(600000/interval)):1;
+
     const index=cursor===null?values.findLastIndex((v,i)=>Number.isFinite(v)&&start+i*interval>=from-interval/2&&start+i*interval<=to+interval/2):cursor;
     const value=values[index];
-    b.querySelector("b").textContent=value==null?"нет данных":(j===8?"есть":value.toLocaleString("ru-RU")+b.dataset.unit);
+    b.querySelector("b").textContent=value==null?"нет данных":(value.toLocaleString("ru-RU")+b.dataset.unit);
     b.title=index>=0?stamp(index):"Нет замеров";
     b.setAttribute("aria-pressed",String(!disabled.has(j)));
     if(disabled.has(j))return;
+    if(visible.length)hasData=true;
     const color=b.style.getPropertyValue("--tone");
-    ctx.strokeStyle=color;ctx.fillStyle=color;ctx.lineWidth=1.9;
-    ctx.setLineDash(j===8||j===10?[4,4]:[]);
+    ctx.strokeStyle=color;ctx.fillStyle=color;ctx.lineWidth=2;
+    ctx.setLineDash([]);
     let previous=-100;
     values.forEach((v,i)=>{
       const at=start+i*interval;
       if(at<from-interval/2||at>to+interval/2||v==null){previous=-100;return;}
-      if(i-previous===step){
+      if(i-previous===1){
         ctx.beginPath();ctx.moveTo(x(previous),y(values[previous]/max));ctx.lineTo(x(i),y(v/max));ctx.stroke();
       }
-      ctx.beginPath();ctx.arc(x(i),y(v/max),i===cursor?5:step===1?1.7:3,0,Math.PI*2);ctx.fill();
+      ctx.beginPath();ctx.arc(x(i),y(v/max),i===cursor?5:1.8,0,Math.PI*2);ctx.fill();
       previous=i;
     });
   });
-  if(drag){ctx.fillStyle="#97edcf33";ctx.fillRect(Math.min(drag.x,drag.current),12,Math.abs(drag.current-drag.x),height-42);}
+  const empty=chart.querySelector("#empty-chart");
+  empty.hidden=hasData;
+  if (!hasData) empty.textContent=disabled.size===series.length?"Выберите показатель под графиком":"За этот период нет замеров";
+  if(drag){ctx.fillStyle="#ffb69333";ctx.fillRect(Math.min(drag.x,drag.current),12,Math.abs(drag.current-drag.x),height-42);}
   if(cursor!==null){
     ctx.setLineDash([]);ctx.strokeStyle="#ffffffaa";ctx.beginPath();ctx.moveTo(x(cursor),12);ctx.lineTo(x(cursor),height-30);ctx.stroke();
   }
@@ -152,6 +166,7 @@ view.addEventListener("click",e=>{
   if(b.hasAttribute("data-zoom")){zoom(Number(b.dataset.zoom),.5);return;}
   if(b.hasAttribute("data-live")){const r=activeRange();if(r)setQuery("period="+Math.max(1,Math.min(43200,Math.round((r.to-r.from)/60000)))+"m");return;}
   if(b.hasAttribute("data-index")){
+    cursor=null;
     selected=Number(b.dataset.index);
     try { sessionStorage.setItem("hub-device",String(selected)); } catch {}
   }
@@ -174,9 +189,7 @@ function point(e){
 function activeRange(){
   const chart=view.querySelector("#chart");
   if(!chart)return null;
-  const q=new URLSearchParams(location.search), r=JSON.parse(chart.dataset.range);
-  if(q.has("from")&&q.has("to"))return {...r,from:Number(q.get("from")),to:Number(q.get("to"))};
-  return r;
+  return JSON.parse(chart.dataset.range);
 }
 function currentRange(){return visibleRange??activeRange();}
 function selectRange(from,to){
@@ -199,7 +212,7 @@ function zoom(factor,anchor){
 }
 function clampX(e){return Math.max(38,Math.min(e.target.clientWidth-14,e.offsetX));}
 view.addEventListener("wheel",e=>{
-  if(!e.target.matches("#chart canvas"))return;
+  if(!e.target.matches("#chart canvas")||e.ctrlKey||e.metaKey)return;
   e.preventDefault();
   const delta=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?e.target.clientHeight:1);
   const factor=Math.exp(Math.max(-0.35,Math.min(0.35,delta*0.0015)));
