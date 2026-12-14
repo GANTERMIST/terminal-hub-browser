@@ -1,3 +1,4 @@
+import { timeline, trends, parts } from "./charts.mjs";
 import { hash, valid } from "./auth.mjs";
 import { hub } from "./http.mjs";
 import { quota, localTime } from "./usage.mjs";
@@ -21,7 +22,56 @@ function redirect(token = "") {
   } });
 }
 
-function page(content, status = 200) {
+const refresh = `
+const view = document.querySelector("#view");
+const statusLine = document.querySelector("#status");
+let timer, controller;
+async function update() {
+  clearTimeout(timer);
+  if (document.hidden || controller) return;
+  const task = new AbortController();
+  controller = task;
+  const limit = setTimeout(() => task.abort(),10000);
+  try {
+    const response = await fetch("/dashboard?fragment=1",{cache:"no-store",signal:task.signal,redirect:"error"});
+    if (response.status === 401) {
+      view.replaceChildren();
+      location.replace("/");
+      return;
+    }
+    if (!response.ok || response.headers.get("X-Hub-View") !== "1") throw Error();
+    const html = await response.text();
+    if (task.signal.aborted) return;
+    view.innerHTML = html;
+    view.hidden = false;
+    statusLine.textContent = "Автообновление каждые 15 с";
+  } catch {
+    statusLine.textContent = "Нет связи. Показан последний доступный замер.";
+  } finally {
+    clearTimeout(limit);
+    controller = null;
+    if (!document.hidden) timer = setTimeout(update,15000);
+  }
+}
+function hide() {
+  clearTimeout(timer);
+  controller?.abort();
+  view.hidden = true;
+}
+document.addEventListener("visibilitychange",()=>document.hidden ? hide() : update());
+window.addEventListener("pagehide",hide);
+window.addEventListener("pageshow",e=>{if(e.persisted) update()});
+view.addEventListener("pointerover",e=>{
+  const bar=e.target.closest(".bars span");
+  if (bar) bar.closest("figure").querySelector(".hint").textContent=bar.title;
+});
+timer = setTimeout(update,15000);
+`;
+
+function page(content, status = 200, live = false) {
+  const nonce = crypto.randomUUID().replaceAll("-","");
+  const responseHeaders = {...headers};
+  if (live) responseHeaders["Content-Security-Policy"] += "; script-src 'nonce-" + nonce + "'; connect-src 'self'";
   return new Response(`<!doctype html><html lang="ru"><meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Terminal Hub</title><style>
@@ -39,7 +89,20 @@ function page(content, status = 200) {
   small,p,footer{color:#afc4c6;font-size:14px}.warn{color:#ffcb83}article{padding:16px 0;border-top:1px solid #324548}
   article b{font-size:20px}article small{display:block;margin-top:6px}.on{color:#86eec5}.off{color:#c3ced0}
   footer{margin:20px 0}form{margin:0}@media(max-width:740px){.grid{grid-template-columns:1fr}}
-  </style><main>${content}</main></html>`, {status, headers});
+  section{min-width:0}.grid{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
+  figure{margin:18px 0 0;--tone:#82e6be}.blue{--tone:#78bffa}.purple{--tone:#c1a8ff}.gold{--tone:#ffca81}
+  .hint,.axis small{font-size:12px;font-variant-numeric:tabular-nums}.hint{color:var(--tone)}
+  .bars{display:flex;height:70px;margin:6px 0 2px;background:repeating-linear-gradient(to top,#314549 0 1px,transparent 1px 50%);align-items:stretch}
+  .bars span{flex:1;display:flex;align-items:end;justify-content:center;min-width:0;cursor:crosshair}
+  .bars span:hover{background:#ffffff24}.bars i{background:var(--tone);width:84%;border-radius:3px 3px 0 0;pointer-events:none;min-height:1px}
+  .bars .gap i{background:#496064;min-height:4px}.presence .bars{height:14px;background:none}.presence .bars i{border-radius:2px}
+  .parts{display:flex;height:10px;border-radius:6px;overflow:hidden;margin:12px 0}
+  .parts i:first-child,.parts~.row:nth-of-type(2) small:before{background:#ffca81}
+  .parts i:nth-child(2),.parts~.row:nth-of-type(3) small:before{background:#82e6be}
+  .parts i:last-child,.parts~.row:nth-of-type(4) small:before{background:#78bffa}
+  .parts~.row small:before{content:"";display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:7px}
+  @media(max-width:740px){.grid{grid-template-columns:1fr}main{margin:2vh auto}.row{gap:5px}}
+  </style><main>${content}</main>${live ? `<script nonce="${nonce}">${refresh}</script>` : ""}</html>`, {status, headers:responseHeaders});
 }
 
 const brand = "<b><i>&gt;_</i> Terminal Hub</b>";
@@ -62,9 +125,10 @@ function speed(rows) {
       ${metric("Опрос туда и обратно", ms(r.online ? r.rtt : null))}
       ${metric("Подключений WebSocket за сутки", r.opens)}
       <p>Завершено команд · ${r.count}</p>
+      ${trends(r,r.sampledAt)}
       ${last ? `${metric("Среднее", ms(r.average))}${metric("95-й процентиль", ms(r.p95))}
       <article><small>Последняя команда · ${localTime(new Date(last.finished).toISOString())}</small>
-      <strong style="font-size:34px">${ms(last.total)}</strong>
+      <strong style="font-size:34px">${ms(last.total)}</strong>${parts(last)}
       ${metric("В очереди", ms(last.queued))}
       ${metric("На устройстве", ms(last.execution))}
       ${metric("Передача и обработка", ms(transfer >= 0 ? transfer : null))}</article>` : "<small>Замеры появятся после первой команды.</small>"}
@@ -79,7 +143,7 @@ function devices(rows) {
     return `<article><div class="row"><b>${escape(r.device.toUpperCase())}</b>
       <span class="${r.online ? "on" : "off"}">● ${state}</span></div>
       <small>Последняя связь · ${localTime(r.last_seen)}</small>
-      ${r.build ? `<small>Версия ${escape(r.build)}</small>` : ""}</article>`;
+      ${r.build ? `<small>Версия ${escape(r.build)}</small>` : ""}${timeline(r,r.sampledAt)}</article>`;
   }).join("")}</section>`;
 }
 
@@ -107,10 +171,16 @@ export async function panel(req, env) {
     if (token) await store.closePanel(await digest(token));
     return redirect();
   }
-  if (!token || !await store.hasPanel(await digest(token))) return login();
+  const fragment = pathname === "/dashboard" && new URL(req.url).searchParams.get("fragment") === "1";
+  if (!token || !await store.hasPanel(await digest(token)))
+    return fragment ? new Response(null,{status:401,headers}) : login();
   const [usage, rows] = await Promise.all([quota(env), hub(env).list(true)]);
+  const body = `<div class="grid">${usage}${devices(rows)}</div>${speed(rows)}
+    <footer><span>Обновлено · ${localTime(new Date().toISOString())} · Екатеринбург<br>Квота измеряется каждые 10 минут, пока AR в сети.</span>
+    <a href="/">Обновить</a></footer>`;
+  if (fragment) return new Response(body,{headers:{...headers,"X-Hub-View":"1"}});
   return page(`<header>${brand}<form action="/logout" method="post"><button>Выйти</button></form></header>
-    <h1>Обзор</h1><div class="grid">${usage}${devices(rows)}</div>${speed(rows)}
-    <footer><span>Екатеринбург · ${localTime(new Date().toISOString())}<br>Замер квоты каждые 10 минут, пока AR в сети</span>
-    <a href="/">Обновить</a></footer>`);
+    <div class="row"><h1>Обзор</h1><small id="status" role="status">Автообновление каждые 15 с</small></div>
+    <p>Серые отметки означают, что замера нет. Наведите курсор или коснитесь столбца, чтобы увидеть значение.</p>
+    <div id="view">${body}</div>`,200,true);
 }

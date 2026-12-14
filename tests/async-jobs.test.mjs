@@ -113,6 +113,14 @@ test("Панель проверяет владельца, срок действ�
   assert.match(set,/Secure; HttpOnly; SameSite=Strict/);
   const cookie = set.split(";")[0];
   const page = await get("/",cookie);
+  assert.match(page.headers.get("content-security-policy"),/script-src 'nonce-[a-f0-9]+'/);
+  const fragment = "/dashboard?fragment=1";
+  assert.equal((await get(fragment)).status,401);
+  const responseBody = await get(fragment,cookie);
+  assert.equal(responseBody.headers.get("X-Hub-View"),"1");
+  const content = await responseBody.text();
+  assert.match(content,/Связь по минутам/);
+  assert.doesNotMatch(content,/<script|Вход владельца/);
   assert.match(page.headers.get("cache-control"),/no-store/);
   assert.match(await page.text(),/AL13/);
   await post("/logout","",cookie);
@@ -120,7 +128,8 @@ test("Панель проверяет владельца, срок действ�
   const next = (await post("/login",key)).headers.get("set-cookie").split(";")[0];
   db.exec("UPDATE panel_sessions SET expires=0");
   assert.match(await (await get("/usage",next)).text(),/Вход владельца/);
-  assert.equal(reads,1);
+  assert.equal((await get(fragment,cookie)).status,401);
+  assert.equal(reads,2);
 });
 
 test("Квота сбрасывается по UTC и не показывает отрицательный остаток", async () => {
@@ -173,4 +182,23 @@ test("Снимок отдельно запрашивается только по
   assert.equal(calls.length,3);
   const denied = await withCapture(job, async j => ({...result,isError:j.tool==="take_screenshot"}));
   assert.match(denied.content.at(-1).text,/Не повторяйте/);
+});
+
+test("Графики сохраняют пропуски, нули и границы интервалов", async () => {
+  const {h,db}=setup();
+  await h.poll("ar",false,1,{rttMs:0});
+  const id=await h.queue("ar","git_version",{});
+  await h.poll("ar",false,1,{rttMs:80});
+  await h.finish("ar",id,result,0);
+  db.prepare("INSERT INTO connections VALUES (?,?)").run("ar",Date.now()-4000000);
+  const ar=(await h.dashboard()).find(d=>d.device==="ar");
+  assert.equal(ar.network.at(-1).rtt,0);
+  assert.equal(ar.network[0],null);
+  assert.equal(ar.commands.at(-1).count,1);
+  assert.equal(ar.commands[0].avg,null);
+  assert.equal(ar.links[22],1);
+  const {bars}=await import("../worker/charts.mjs");
+  const html=bars("Тест",[0,null,5,"<script>"],Date.now(),60000);
+  assert.equal(html.match(/нет замера/g).length,2);
+  assert.doesNotMatch(html,/<script>/);
 });

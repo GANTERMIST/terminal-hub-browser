@@ -19,6 +19,7 @@ export class TerminalHub extends DurableObject {
     this.seen = new Map();
     this.waiters = new Map();
     this.lastCleanup = 0;
+    this.sql.exec("CREATE TABLE IF NOT EXISTS network_samples (device TEXT, minute INTEGER, rtt INTEGER, PRIMARY KEY(device,minute))");
     this.sql.exec("CREATE TABLE IF NOT EXISTS timings (id TEXT PRIMARY KEY, device TEXT, claimed INTEGER, queued INTEGER, finished INTEGER, execution INTEGER)");
     this.sql.exec("CREATE INDEX IF NOT EXISTS timings_device_finished ON timings(device,finished)");
     this.sql.exec("CREATE TABLE IF NOT EXISTS connections (device TEXT, opened INTEGER)");
@@ -84,8 +85,23 @@ export class TerminalHub extends DurableObject {
       ));
       const totals = samples.map(s => s.total).sort((a,b) => a-b);
       const count = totals.length;
-      const opens = Array.from(this.sql.exec("SELECT COUNT(*) AS n FROM connections WHERE device=? AND opened>=?", row.device, now-86400000))[0].n;
-      return {...row, opens, rtt: current?.rtt, ws: current?.ws && row.notifications,
+      const minute = Math.floor(now / 60000);
+      const network = Array(60).fill(null);
+      for (const point of this.sql.exec("SELECT minute,rtt FROM network_samples WHERE device=? AND minute BETWEEN ? AND ?",row.device,minute-59,minute))
+        network[point.minute-minute+59] = {rtt:point.rtt};
+      const links = Array(24).fill(0);
+      for (const point of this.sql.exec("SELECT opened FROM connections WHERE device=? AND opened>? AND opened<=?",row.device,now-86400000,now))
+        links[23-Math.floor((now-point.opened)/3600000)]++;
+      const opens = links.reduce((sum,n) => sum+n,0);
+      const groups = Array.from({length:30}, () => []);
+      for (const sample of samples)
+        groups[Math.max(0,29-Math.floor((now-sample.finished)/120000))].push(sample.total);
+      const commands = groups.map(values => {
+        values.sort((a,b) => a-b);
+        const n = values.length;
+        return {count:n, avg:n ? Math.round(values.reduce((a,b)=>a+b,0)/n) : null, p95:values[Math.ceil(n*0.95)-1] ?? null};
+      });
+      return {...row, sampledAt:now, network, links, commands, opens, rtt: current?.rtt, ws: current?.ws && row.notifications,
         last: samples[0], count,
         average: count ? Math.round(totals.reduce((a,b) => a+b, 0)/count) : null,
         p95: totals[Math.ceil(count*0.95)-1] ?? null };
@@ -127,6 +143,7 @@ export class TerminalHub extends DurableObject {
     return this.ctx.storage.transactionSync(() => {
       if (now - this.lastCleanup >= 60000) {
         this.expire(now);
+        this.sql.exec("DELETE FROM network_samples WHERE minute<?", Math.floor(now/60000)-59);
         this.sql.exec("DELETE FROM timings WHERE claimed<?", now-RESULT_TTL);
         this.sql.exec("DELETE FROM connections WHERE opened<?", now-RESULT_TTL);
         this.sql.exec("DELETE FROM jobs WHERE created < ?", now - RESULT_TTL);
@@ -146,7 +163,11 @@ export class TerminalHub extends DurableObject {
         this.sql.exec("DELETE FROM idle_proofs WHERE device=?",id);
       }
       const rtt = Number.isSafeInteger(info.rttMs) && info.rttMs >= 0 && info.rttMs < 60000 ? info.rttMs : null;
-      this.seen.set(id, { id, rtt, ws, capture: info.capture === true, last_seen: now, busy: state, admin, build: typeof info.build==="string" && /^[0-9][a-zA-Z0-9.-]{0,47}$/.test(info.build)?info.build:null, paused:info.paused===true, persisted: write ? now : prev.persisted });
+      const minute = Math.floor(now/60000);
+      if (prev?.minute !== minute || (prev?.rtt == null && rtt != null)) {
+        this.sql.exec("INSERT OR REPLACE INTO network_samples VALUES (?,?,?)", id, minute, rtt);
+      }
+      this.seen.set(id, { id, minute, rtt, ws, capture: info.capture === true, last_seen: now, busy: state, admin, build: typeof info.build==="string" && /^[0-9][a-zA-Z0-9.-]{0,47}$/.test(info.build)?info.build:null, paused:info.paused===true, persisted: write ? now : prev.persisted });
       if (write)
         this.sql.exec(
           "INSERT INTO devices VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET last_seen=excluded.last_seen,busy=excluded.busy",
