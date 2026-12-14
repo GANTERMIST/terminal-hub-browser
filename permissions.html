@@ -46,7 +46,7 @@ function validate(v){
  for(const [k,a] of Object.entries(v.localTools)){if(!k.trim())fail("localTools");list(a,k)}
  const delay=v.resourceMonitorAutoApproveMs;
  if(delay!=null&&(!Number.isSafeInteger(delay)||delay<3000||delay>10000))fail("resourceMonitorAutoApproveMs");
- if(typeof v.rememberWorkspace!=="boolean")fail("rememberWorkspace");
+ if("rememberMetadata" in v&&typeof v.rememberMetadata!=="boolean")fail("rememberMetadata");if(typeof v.rememberWorkspace!=="boolean")fail("rememberWorkspace");
  for(const k of ["maxTextBytes","maxImageBytes","desktopAutoApproveMs"]){if(k==="desktopAutoApproveMs"&&v[k]===null)continue;if(!Number.isSafeInteger(v[k])||v[k]<0)fail(k)}
  return v;
 }
@@ -103,7 +103,7 @@ function render(){
  line.append(timer);b.append(line,el("p","Для сводки требуется разрешение resource_monitor. После перезапуска включите таймер в консоли вне запроса. Он действует для всех подключений в пределах выбранных настроек."));
  }
  if(section==="localTools"){for(const src of Object.keys(model.localTools))list("localTools",src,true,src);list("blockedCommands","Запрещённые команды PowerShell (точное совпадение)",true);const b=panel("Новый источник MCP"),form=el("form","","add"),input=el("input","","field");input.placeholder="Имя настроенного источника";input.setAttribute("aria-label",input.placeholder);form.append(input,el("button","Добавить источник","btn"));form.onsubmit=e=>{e.preventDefault();const k=input.value.trim();if(!k||Object.hasOwn(model.localTools,k))return;Object.defineProperty(model.localTools,k,{value:[],enumerable:true,writable:true,configurable:true});render();update()};b.append(form)}
- if(section==="files"){const box=panel("Рабочая папка");toggle(box,"Запоминать разрешение для папки","rememberWorkspace");number(box,"Предел чтения текста, байты","maxTextBytes");number(box,"Предел чтения изображений, байты","maxImageBytes");list("textFileExtensions","Расширения для записи и патчей",true)}
+ if(section==="files"){const box=panel("Рабочая папка");toggle(box,"Разрешить запоминание точных запросов к списку, свойствам и поиску имён в расширенном режиме","rememberMetadata");toggle(box,"Запоминать доступ ко всей папке, включая запись (отключает отдельные решения)","rememberWorkspace");number(box,"Предел чтения текста, байты","maxTextBytes");number(box,"Предел чтения изображений, байты","maxImageBytes");list("textFileExtensions","Расширения для записи и патчей",true)}
  if(section==="owner"){list("ownerCheck","Команды проверки владельца",true);list("oauthRedirectHosts","Домены возврата OAuth",true)}
  if(section==="json"){const t=el("textarea");t.setAttribute("aria-label","Полный JSON");t.spellcheck=false;t.value=raw??JSON.stringify(model,null,2);t.oninput=()=>{raw=t.value;update()};content.append(t)}
  const d=el("details","","help");d.append(el("summary","Когда изменения вступят в силу"));d.append(el("p","Сохранение записывает правила в permissions.json. После сохранения запустите «Применить настройки Terminal Hub.cmd». Он опубликует Worker и перезапустит агент и консоль на этом компьютере. На втором ноутбуке локальные настройки применяются отдельно."));content.append(d);

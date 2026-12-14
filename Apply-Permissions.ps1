@@ -48,6 +48,7 @@ function Assert-Permissions($p) {
         Assert-List $p.$key $key
     }
     if ($p.localTools -isnot [PSCustomObject] -or $p.rememberWorkspace -isnot [bool]) { throw 'Проверьте localTools и rememberWorkspace.' }
+    if ('rememberMetadata' -in $p.PSObject.Properties.Name -and $p.rememberMetadata -isnot [bool]) { throw 'Проверьте rememberMetadata.' }
     foreach ($source in $p.localTools.PSObject.Properties) { Assert-List $source.Value $source.Name }
     foreach ($key in 'maxTextBytes','maxImageBytes','desktopAutoApproveMs') {
         if ($key -notin $p.PSObject.Properties.Name) { throw "Отсутствует поле $key." }

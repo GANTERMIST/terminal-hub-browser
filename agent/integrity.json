@@ -1,5 +1,8 @@
 {
-  "desktop.py": "7f39bb2dbe426441c45fed2866d06416d2904d3eb7b5b279587ba2311a9e18e6",
-  "consent_terminal.py": "fa4021b3d1efb107407b8c7ddc7f4f6961095fe52151bfc45a6694ad967c5e3d",
-  "codex-consent.py": "c54591c2c7b8ebcb9aba2cdbda72116101baa3d64f5593e31bd1c25737a0a6f5"
+  "desktop.py": "4f4b4c7b0be051918aa417388a0882743b87b5369e93ec66e80e8903ee2badc6",
+  "consent_terminal.py": "7efa97a2b09322ca6762ada10304d71498e5ca80348b1028eabc40619bcd0188",
+  "codex-consent.py": "c54591c2c7b8ebcb9aba2cdbda72116101baa3d64f5593e31bd1c25737a0a6f5",
+  "usage_history.py": "92b2ee9a7e2b40b2ca15f57d5ed52528637207be3789d528f0a0355281bbb21f",
+  "windows-tools.mjs": "a7531039f7f6993d089598e5a2212668e2412a7ff96c14a94e0cf98dd2b023fb",
+  "codex-workspace.mjs": "c8970f7883a7031421772198720e281ecaf31733334599f8155d60e7aa336eb1"
 }

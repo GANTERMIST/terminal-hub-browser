@@ -21,7 +21,7 @@ export function validateProject(p){
      !/^[a-z0-9_-]+$/i.test(p.channel))throw Error("Check agent/project.json");
 }
 export async function prepare(dir,write=false){
-  const files=["desktop.py","consent_terminal.py","codex-consent.py"];
+  const files=["desktop.py","consent_terminal.py","codex-consent.py","usage_history.py","windows-tools.mjs","codex-workspace.mjs"];
   const hashes={};
   for(const name of files)
     hashes[name]=createHash("sha256").update(await readFile(join(dir,name))).digest("hex");

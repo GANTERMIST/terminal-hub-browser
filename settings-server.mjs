@@ -41,6 +41,7 @@ const server = http.createServer(async (req,res) => {
     const fields=["devices","diagnostics","actions","hubTools","ownerCheck","oauthRedirectHosts","blockedCommands","textFileExtensions"];
     if (!value || !fields.every(k=>strings(value[k])) || !value.localTools || typeof value.localTools!=="object" || Array.isArray(value.localTools)
         || !Object.values(value.localTools).every(strings) || typeof value.rememberWorkspace!=="boolean"
+        || ("rememberMetadata" in value && typeof value.rememberMetadata!=="boolean")
         || (value.resourceMonitorAutoApproveMs != null && (!Number.isSafeInteger(value.resourceMonitorAutoApproveMs)
             || value.resourceMonitorAutoApproveMs < 3000 || value.resourceMonitorAutoApproveMs > 10000))
         || ![value.maxTextBytes,value.maxImageBytes,...(value.desktopAutoApproveMs===null?[]:[value.desktopAutoApproveMs])].every(n=>Number.isSafeInteger(n)&&n>=0))

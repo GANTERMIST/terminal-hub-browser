@@ -31,7 +31,7 @@ test("transfer validates hash, closes both handles, never repeats a write",async
 });
 test("approval modules match pinned digests",async()=>{
  const hashes=JSON.parse(await readFile(new URL("../agent/integrity.json",import.meta.url),"utf8"));
- for(const name of ["consent_terminal.py","desktop.py","codex-consent.py"]){
+ for(const name of ["consent_terminal.py","desktop.py","codex-consent.py","usage_history.py","windows-tools.mjs","codex-workspace.mjs"]){
    const b=await readFile(new URL("../agent/"+name,import.meta.url));
    assert.equal(hashes[name],createHash("sha256").update(b).digest("hex"),name);
  }

@@ -9,7 +9,7 @@ import time
 
 
 # Окно показывает конкретное действие и запрашивает разовое разрешение.
-from consent_terminal import RESOURCE_DESCRIPTION, confirm, foreground_window, is_confirmation_window
+from consent_terminal import METADATA_DESCRIPTION, RESOURCE_DESCRIPTION, confirm, foreground_window, is_confirmation_window
 
 USER32 = ctypes.WinDLL("user32", use_last_error=True)
 USER32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
@@ -110,6 +110,11 @@ def main(request):
     # Запоминаем активное окно до диалога, чтобы не ввести текст в другое окно.
     target = foreground_window()
     description = request["description"]
+    if action == "approve_metadata":
+        if (description != METADATA_DESCRIPTION or not isinstance(args, dict)
+                or not confirm(description, manual=True, scope="workspace_metadata", metadata=args)):
+            raise ValueError("Запрос метаданных не разрешён.")
+        return "Разрешено"
     if action == "approve_resources":
         if args != {} or description != RESOURCE_DESCRIPTION or not confirm(description, scope="resource_monitor"):
             raise ValueError("Сводка ресурсов не разрешена.")

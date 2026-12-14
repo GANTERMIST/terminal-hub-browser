@@ -2,6 +2,9 @@
 import ctypes
 from ctypes import wintypes
 import hashlib
+import hmac
+import re
+import socket
 import json
 import math
 import msvcrt
@@ -29,6 +32,142 @@ _resource_delay = _policy.get("resourceMonitorAutoApproveMs")
 RESOURCE_APPROVE_AFTER = (_resource_delay / 1000
                           if type(_resource_delay) is int and 3000 <= _resource_delay <= 10000
                           and "resource_monitor" in _policy.get("actions", []) else math.inf)
+
+
+METADATA_DESCRIPTION = "Метаданные рабочей папки Codex"
+METADATA_TOOLS = ("list_files", "file_info", "search_files")
+RESPONSES = {"resource_monitor": b"resources_yes", "workspace_metadata": b"metadata_yes"}
+extended = False
+pending_extended = False
+
+
+def metadata_valid(data):
+    if not isinstance(data, dict) or set(data) != {"tool", "preview"}:
+        return False
+    tool, preview = data["tool"], data["preview"]
+    if tool not in METADATA_TOOLS or not isinstance(preview, str) or len(preview) > 2000:
+        return False
+    args = json.loads(preview)
+    if not isinstance(args, dict) or json.dumps(args, ensure_ascii=False, separators=(",", ":")) != preview:
+        return False
+    if tool == "search_files":
+        q = args.get("query")
+        return set(args) == {"query"} and isinstance(q, str) and 1 <= len(q) <= 128 and q.strip() and q.isprintable()
+    if not args:
+        return tool == "list_files"
+    path = args.get("path")
+    if set(args) != {"path"} or not isinstance(path, str) or not 1 <= len(path) <= 240:
+        return False
+    return path == "." or all(
+        re.fullmatch(r"[\w-][\w. -]{0,100}", part) and not part.endswith((".", " "))
+        and not re.match(r"(?i)^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)", part)
+        for part in re.split(r"[\\/]", path))
+
+
+def can_remember(req):
+    if req.get("scope") == "resource_monitor":
+        delay = _policy.get("resourceMonitorAutoApproveMs")
+        return (type(delay) is int and 3000 <= delay <= 10000 and math.isfinite(RESOURCE_APPROVE_AFTER)
+                and "resource_monitor" in _policy.get("actions", []))
+    return (req.get("scope") == "workspace_metadata" and _policy.get("rememberMetadata") is True
+            and _policy.get("rememberWorkspace") is False and "call_local_mcp" in _policy.get("actions", [])
+            and req["metadata"]["tool"] in _policy.get("localTools", {}).get("codex", []))
+
+
+def fingerprint(label, data):
+    b = json.dumps([label, data], sort_keys=True, separators=(",", ":")).encode("ascii")
+    return hmac.digest(read_key(), b"TerminalHub/extended/v1/" + b, "sha256").hex()
+
+
+def context_id():
+    folder = Path(__file__).resolve().parent
+    names = ("actions.mjs", "windows-tools.mjs", "codex-workspace.mjs", "desktop.py", "consent_terminal.py")
+    hashes = [hashlib.sha256((folder / name).read_bytes()).hexdigest() for name in names]
+    workspace = Path(os.environ["USERPROFILE"]) / "Documents" / "Terminal Hub Workspace"
+    return fingerprint("context", [socket.gethostname(), str(workspace), _policy, hashes])
+
+
+def decision_id(req):
+    tool = req.get("metadata", {}).get("tool", "resource_monitor")
+    return tool + "/" + fingerprint("request", [req["scope"], req.get("metadata")])
+
+
+def decisions():
+    try:
+        with (BASE / "extended-consent.json").open("rb") as stream:
+            raw = stream.read(65537)
+        if len(raw) > 65536:
+            return None
+        record = json.loads(raw)
+        signature = record.pop("mac")
+        if (not hmac.compare_digest(signature, fingerprint("record", record))
+                or record["context"] != context_id() or not isinstance(record["grants"], list)
+                or not all(isinstance(x, str) for x in record["grants"])):
+            return None
+        return set(record["grants"])
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        return None
+
+
+def save_decisions(grants):
+    try:
+        record = {"context": context_id(), "grants": sorted(grants)}
+        record["mac"] = fingerprint("record", record)
+        raw = json.dumps(record).encode("ascii")
+        if len(raw) > 65536:
+            raise ValueError()
+        dest = BASE / "extended-consent.json"
+        temp = dest.with_suffix("." + secrets.token_hex(12) + ".tmp")
+        try:
+            with temp.open("xb") as stream:
+                stream.write(raw)
+            os.replace(temp, dest)
+        finally:
+            temp.unlink(missing_ok=True)
+        return True
+    except (OSError, ValueError, KeyError):
+        print("Не удалось запомнить решение. Проверьте хранилище разрешений.", flush=True)
+        return False
+
+
+def restore_extended():
+    global extended
+    extended = decisions() is not None
+
+
+def revoke_all():
+    global extended
+    extended = False
+    try:
+        (BASE / "extended-consent.json").unlink(missing_ok=True)
+    except OSError:
+        if not save_decisions(set()):
+            print("Ошибка отзыва на диске! До перезапуска консоли удалите extended-consent.json.", flush=True)
+    mode()
+
+
+def show_decisions():
+    saved = decisions() if extended else None
+    if not saved:
+        print("В расширенном режиме нет действующих сохранённых разрешений.", flush=True)
+    else:
+        for tool in ("resource_monitor", *METADATA_TOOLS):
+            count = sum(x.startswith(tool + "/") for x in saved)
+            if count:
+                print(f"  {tool} — {count}", flush=True)
+
+
+def history():
+    try:
+        folder = Path(__file__).resolve().parent
+        data = (folder / "usage_history.py").read_bytes()
+        hashes = json.loads((folder / "integrity.json").read_bytes())
+        if hashlib.sha256(data).hexdigest() != hashes["usage_history.py"]:
+            raise ValueError()
+        from usage_history import show_history
+        show_history(BASE, _policy)
+    except (ImportError, OSError, KeyError, ValueError, TypeError):
+        print("Не удалось проверить или открыть историю инструментов.", flush=True)
 
 
 def timer_scope():
@@ -100,7 +239,7 @@ def available():
     return bool(ctypes.windll.kernel32.WaitNamedPipeW(ctypes.c_wchar_p(PIPE), 200))
 
 
-def confirm(description, target=None, manual=False, *, scope=None):
+def confirm(description, target=None, manual=False, *, scope=None, metadata=None):
     if not isinstance(description, str) or not description or len(description) > 9000:
         return False
     issued = time.monotonic()
@@ -111,13 +250,14 @@ def confirm(description, target=None, manual=False, *, scope=None):
         with Client(PIPE, family="AF_PIPE", authkey=read_key()) as conn:
             conn.send_bytes(json.dumps({"issued": issued, "deadline": deadline,
                                         "description": description,
-                                        "target": target, "manual": manual, "scope": scope}).encode("utf-8"))
+                                        "target": target, "manual": manual, "scope": scope,
+                                        **({"metadata": metadata} if metadata is not None else {})}).encode("utf-8"))
             remaining = deadline - time.monotonic()
             if remaining <= 0 or not conn.poll(remaining):
                 return False
             reply = conn.recv_bytes(16)
             # Консоли без поддержки отдельной сводки не могут подтвердить этот запрос.
-            expected = b"resources_yes" if scope == "resource_monitor" else b"yes"
+            expected = RESPONSES.get(scope, b"yes")
             return reply == expected and time.monotonic() < deadline
     except Exception:
         return False
@@ -128,7 +268,14 @@ def request_valid(req):
         a, b = req["issued"], req["deadline"]
         s = req["description"]
         target = req.get("target")
-        if req.get("scope") is not None:
+        if req.get("scope") == "workspace_metadata":
+            if (set(req) != {"issued", "deadline", "description", "manual", "target", "scope", "metadata"}
+                    or req["manual"] is not True or req["target"] is not None or s != METADATA_DESCRIPTION
+                    or not metadata_valid(req["metadata"]) or not can_remember(req)):
+                return False
+        elif "metadata" in req:
+            return False
+        elif req.get("scope") is not None:
             if (req["scope"] != "resource_monitor" or s != RESOURCE_DESCRIPTION
                     or req["manual"] is not False or req["target"] is not None
                     or set(req) != {"issued", "deadline", "description", "manual", "target", "scope"}):
@@ -140,7 +287,7 @@ def request_valid(req):
                 and isinstance(s, str) and 0 < len(s) <= 9000
                 and type(req.get("manual", False)) is bool
                 and (target is None or (type(target) is int and 0 < target < 2**64)))
-    except (KeyError, TypeError):
+    except (KeyError, TypeError, ValueError, AttributeError, RecursionError, OverflowError):
         return False
 
 
@@ -167,7 +314,7 @@ def serve(listener, requests):
                     continue
                 done.wait(max(0, req["deadline"] - time.monotonic()))
                 accepted = done.is_set() and item["accepted"] and time.monotonic() < req["deadline"]
-                yes = b"resources_yes" if req.get("scope") == "resource_monitor" else b"yes"
+                yes = RESPONSES.get(req.get("scope"), b"yes")
                 conn.send_bytes(yes if accepted else b"no")
         except (OSError, EOFError, ValueError, TypeError):
             continue
@@ -204,12 +351,21 @@ def revoked():
 def show_scope(in_request=False):
     remaining = max(0, math.ceil(full_until - time.monotonic()))
     scope = timer_scope()
+    if extended:
+        print("Расширенный режим активен. Сохранённые решения общие для всех подключений к этому устройству.", flush=True)
+        show_decisions()
+    elif not in_request:
+        print("6 + Enter вне запроса — расширенный режим с запоминанием отдельных решений.", flush=True)
+    if extended:
+        print("6 + Enter при доступном выборе — запомнить именно этот запрос до отзыва.", flush=True)
+    if not in_request:
+        print("7 — инструменты из истории. 1 или Ctrl+Alt+F9 — выйти и отозвать сохранённые решения и таймер.", flush=True)
     if not scope:
-        print("Профиль требует ручного подтверждения. Таймер отключён.", flush=True)
+        print("Таймер отключён профилем." if extended else "Профиль требует ручного подтверждения. Таймер отключён.", flush=True)
     elif remaining:
         minutes, seconds = divmod(remaining, 60)
         print(f"Осталось {minutes} мин {seconds:02d} с. Таймер общий для подключений к этой консоли.", flush=True)
-        print("1 или Ctrl+Alt+F9 — отозвать временное согласие.", flush=True)
+        print("1 или Ctrl+Alt+F9 — отозвать таймер и решения расширенного режима.", flush=True)
     else:
         print("Таймер выключен.", flush=True)
     if scope:
@@ -227,10 +383,12 @@ def mode(full=False):
     automatic = bool(timer_scope())
     full_until = time.monotonic() + duration if full and automatic else 0
     label = ("Автоподтверждение до " + time.strftime("%H:%M:%S", time.localtime(time.time()+duration))) if full_until else "Ручное подтверждение"
+    if extended:
+        label = "Расширенный режим" + (" · " + label if full_until else "")
     ctypes.windll.kernel32.SetConsoleTitleW("Terminal Hub - local confirmations | " + label)
     print("\n" + label, flush=True)
     show_scope()
-    audit(f"mode=full seconds={duration}" if full_until else "mode=cautious")
+    audit(f"mode=full seconds={duration}" if full_until else "mode=extended" if extended else "mode=cautious")
 
 def expired():
     mode()
@@ -238,10 +396,10 @@ def expired():
     ctypes.windll.user32.MessageBeep(0x40)
 
 def controls():
-    global pending_until, duration, warned
+    global pending_until, duration, warned, extended, pending_extended
     if revoked():
-        if pending_until or full_until:
-            mode()
+        if pending_until or full_until or extended or (BASE / "extended-consent.json").exists():
+            revoke_all()
         clear_keys()
         return
     if full_until and 0 < full_until-time.monotonic() <= 600 and not warned:
@@ -266,18 +424,39 @@ def controls():
             pending_until = 0
             show_scope()
         elif k == "1":
-            mode()
+            revoke_all()
+        elif k == "7":
+            pending_until = 0
+            history()
+            show_scope()
+        elif k == "6":
+            pending_until = 0
+            if extended:
+                show_scope()
+                continue
+            pending_extended = True
+            pending_until = time.monotonic() + ENTER_WINDOW
+            print("Включить расширенный режим? При запросе 6 + Enter запомнит точные параметры для всех подключений "
+                  "к этому устройству до отзыва, включая после перезапуска. Enter — включить, Esc — отмена.", flush=True)
         elif k in ("2","3","4","5"):
             if not timer_scope():
                 pending_until = 0
                 print("Запроса нет. Таймер отключён профилем. Дождитесь показа действия. ? — показать режим.", flush=True)
                 continue
+            pending_extended = False
             duration = {"2":18000,"3":900,"4":3600,"5":10800}[k]
             pending_until = time.monotonic() + ENTER_WINDOW
             print(f"Включить автоподтверждение на {duration//60} мин? Область действия — {timer_scope()}. "
                   "Таймер общий для подключений к этой консоли. PowerShell и смена фокуса требуют отдельного согласия. Enter — да, Esc — отмена.", flush=True)
         elif k == "\r" and time.monotonic() < pending_until:
-            mode(True)
+            if pending_extended:
+                pending_until = 0
+                extended = save_decisions(set())
+                mode()
+                if extended:
+                    print("Режим включён. 7 — открыть список инструментов из истории.", flush=True)
+            else:
+                mode(True)
         else:
             pending_until = 0
 
@@ -294,35 +473,65 @@ def ask(item):
         item["done"].set()
         return
     print("\n" + "-" * 56)
-    print("ЗАПРОС ПОДТВЕРЖДЕНИЯ", flush=True)
+    print("ПРОВЕРКА РАЗРЕШЕНИЯ", flush=True)
     for line in req["description"].split("\n"):
         print("  " + safe_text(line), flush=True)
+    if req.get("scope") == "workspace_metadata":
+        meta = req["metadata"]
+        print("  Documents/Terminal Hub Workspace · " + meta["tool"] + " " + safe_text(meta["preview"]), flush=True)
+    eligible = extended and can_remember(req)
+    saved = decisions() if eligible else None
+    try:
+        key_id = decision_id(req) if saved is not None else None
+    except (OSError, ValueError):
+        key_id = None
+    reuse = key_id is not None and key_id in saved
     delay = math.inf
     if req.get("manual") is False and time.monotonic() < full_until:
         delay = RESOURCE_APPROVE_AFTER if req.get("scope") == "resource_monitor" else AUTO_APPROVE_AFTER
-    if math.isinf(delay):
+    if reuse:
+        print("Найдено сохранённое разрешение для этого запроса.", flush=True)
+    elif key_id:
+        print("6 + Enter — разрешить и запомнить именно этот запрос для всех подключений до отзыва.", flush=True)
+        if math.isfinite(delay):
+            print(f"Автоподтверждение через {delay * 1000:g} мс.", flush=True)
+    elif math.isinf(delay):
         if req.get("manual", True):
-            print("Для этого действия всегда нужно отдельное согласие, даже при включённом таймере.", flush=True)
+            if can_remember(req):
+                print("Нужно ручное подтверждение. Для запоминания включите расширенный режим вне запроса.", flush=True)
+            else:
+                print("Для этого действия всегда нужно отдельное согласие, даже при включённом таймере.", flush=True)
         else:
             print("Нужно ручное подтверждение.", flush=True)
     else:
         print(f"Автоподтверждение через {delay * 1000:g} мс.", flush=True)
     if target is not None:
         print("Подтверждение может вернуть фокус из консоли в исходное окно.", flush=True)
-    clear_keys()
-    print("2 + Enter или Y — разрешить только этот запрос. N или Esc — отказать.", flush=True)
+    if not reuse:
+        clear_keys()
+        print("2 + Enter или Y — разрешить только этот запрос. N или Esc — отказать.", flush=True)
+    persist = False
     accepted = False
     confirm_until = 0
     auto_at = time.monotonic() + delay
     focus_warning = False
     while time.monotonic() < req["deadline"]:
         if revoked():
-            mode()
+            revoke_all()
             reason = "revoked"
+            break
+        if reuse:
+            if msvcrt.kbhit():
+                if msvcrt.getwch() == "1":
+                    revoke_all()
+                reason = "denied"
+                break
+            reason = "remembered"
+            accepted = True
             break
         if confirm_until and time.monotonic() >= confirm_until:
             confirm_until = 0
-            print("Время ввода истекло. Для подтверждения нажмите 2 + Enter заново.", flush=True)
+            print("Время ввода истекло. Повторите выбор.", flush=True)
         if msvcrt.kbhit():
             key = msvcrt.getwch()
             if key in ("\x00", "\xe0"):
@@ -336,10 +545,17 @@ def ask(item):
                 print("Текущий запрос ждёт ручного ответа. Срок запроса не продлён.", flush=True)
                 continue
             if key == "1":
-                mode()
+                revoke_all()
                 reason = "revoked"
                 break
+            if key == "6" and key_id:
+                auto_at = math.inf
+                persist = True
+                confirm_until = min(time.monotonic() + ENTER_WINDOW, req["deadline"])
+                print("Enter — разрешить и запомнить до отзыва для всех подключений. Esc — отказать.", flush=True)
+                continue
             if key == "2":
+                persist = False
                 auto_at = math.inf
                 confirm_until = min(time.monotonic() + ENTER_WINDOW, req["deadline"])
                 remaining = max(0, math.ceil(confirm_until - time.monotonic()))
@@ -347,6 +563,8 @@ def ask(item):
                 continue
             if key.lower() == "y" or (key == "\r" and time.monotonic() < confirm_until):
                 reason = "manual" if key.lower() == "y" else "manual_2_enter"
+                if persist and key == "\r":
+                    reason = "save"
                 accepted = target is None or restore_after_explicit_confirmation(target)
                 if not accepted:
                     reason = "focus_changed"
@@ -368,15 +586,25 @@ def ask(item):
             break
         time.sleep(0.01)
     if accepted and revoked():
-        mode()
+        revoke_all()
         accepted = False
         reason = "revoked"
-    clear_keys()
+    if accepted and reason == "save" and time.monotonic() < req["deadline"]:
+        if decisions() != saved or not save_decisions(saved | {key_id}):
+            reason = "manual"
+            print("Разрешение действует один раз.", flush=True)
+        elif revoked() or time.monotonic() >= req["deadline"]:
+            revoke_all()
+            accepted = False
+            reason = "revoked"
+    if not reuse:
+        clear_keys()
     item["accepted"] = accepted and time.monotonic() < req["deadline"]
     item["done"].set()
     audit("approval=" + ("allowed" if item["accepted"] else "blocked") + " reason=" + reason)
     if item["accepted"]:
-        outcome = "РАЗРЕШЕНО ПО ТАЙМЕРУ" if reason in ("full", "resources") else "РАЗРЕШЕНО ОДИН РАЗ"
+        outcome = {"remembered": "РАЗРЕШЕНО ПО СОХРАНЁННОМУ РЕШЕНИЮ", "save": "РАЗРЕШЕНО И ЗАПОМНЕНО",
+                   "resources": "РАЗРЕШЕНО ПО ТАЙМЕРУ", "full": "РАЗРЕШЕНО ПО ТАЙМЕРУ"}.get(reason, "РАЗРЕШЕНО ОДИН РАЗ")
     elif time.monotonic() >= req["deadline"]:
         outcome = "СРОК ЗАПРОСА ИСТЁК"
     elif reason == "revoked":
@@ -401,6 +629,7 @@ def main():
     with Listener(PIPE, family="AF_PIPE", authkey=read_key(create=True)) as listener:
         threading.Thread(target=serve, args=(listener, requests), daemon=True).start()
         clear_keys()
+        restore_extended()
         mode()
         print("Оставьте окно открытым.", flush=True)
         while True:
@@ -430,6 +659,8 @@ if __name__ == "__main__":
     if "--probe" in sys.argv:
         print("Console pipe available:", available())
     elif "--self-test" in sys.argv:
+        assert metadata_valid({"tool": "list_files", "preview": "{}"})
+        assert not metadata_valid({"tool": "read_file", "preview": "{}"})
         now = time.monotonic()
         assert request_valid({"issued": now, "deadline": now+29, "description": "test"})
         assert not request_valid({"issued": now-40, "deadline": now-10, "description": "test"})

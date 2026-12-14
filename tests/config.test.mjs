@@ -29,7 +29,7 @@ test("fork changes local settings and discards inherited signing trust",()=>{
 test("only explicit preparation refreshes changed digests",async t=>{
  const dir=await mkdtemp(join(tmpdir(),"hub-prep-"));
  t.after(()=>rm(dir,{recursive:true,force:true}));
- for(const name of ["desktop.py","consent_terminal.py","codex-consent.py"])await writeFile(join(dir,name),"test");
+ for(const name of ["desktop.py","consent_terminal.py","codex-consent.py","usage_history.py","windows-tools.mjs","codex-workspace.mjs"])await writeFile(join(dir,name),"test");
  await prepare(dir,true);
  const path=join(dir,"integrity.json");
  const original=await readFile(path,"utf8");
