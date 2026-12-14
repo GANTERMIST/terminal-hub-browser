@@ -119,7 +119,8 @@ test("Панель проверяет владельца, срок действ�
   const responseBody = await get(fragment,cookie);
   assert.equal(responseBody.headers.get("X-Hub-View"),"1");
   const content = await responseBody.text();
-  assert.match(content,/Связь по минутам/);
+  assert.equal(content.match(/<canvas/g).length,1);
+  assert.match(content,/data-metric="10"/);
   assert.doesNotMatch(content,/<script|Вход владельца/);
   assert.match(page.headers.get("cache-control"),/no-store/);
   assert.match(await page.text(),/AL13/);
@@ -134,8 +135,8 @@ test("Панель проверяет владельца, срок действ�
 
 test("Квота сбрасывается по UTC и не показывает отрицательный остаток", async () => {
   const env={OAUTH_KV:{get:async()=>({at:"2026-12-13T23:00:00Z",used:100001})}};
-  assert.match(await quota(env,new Date("2026-12-13T23:30:00Z")),/value="0".*max="100000"/);
-  assert.doesNotMatch(await quota(env,new Date("2026-12-14T00:00:00Z")),/<progress/);
+  assert.match(await quota(env,new Date("2026-12-13T23:30:00Z")),/<strong>0<\/strong>/);
+  assert.doesNotMatch(await quota(env,new Date("2026-12-14T00:00:00Z")),/<strong>/);
 });
 
 test("WebSocket привязан к устройству, повтор результата не меняет статистику", async () => {
@@ -197,8 +198,11 @@ test("Графики сохраняют пропуски, нули и грани
   assert.equal(ar.commands.at(-1).count,1);
   assert.equal(ar.commands[0].avg,null);
   assert.equal(ar.links[22],1);
-  const {bars}=await import("../worker/charts.mjs");
-  const html=bars("Тест",[0,null,5,"<script>"],Date.now(),60000);
-  assert.equal(html.match(/нет замера/g).length,2);
-  assert.doesNotMatch(html,/<script>/);
+  const {chartData}=await import("../worker/charts.mjs");
+  const {series}=chartData(ar,[[Math.floor(ar.sampledAt/60000)*60000,30]]);
+  assert.equal(series[0].at(-1),0);
+  assert.equal(series[0][0],null);
+  assert.equal(series[1].at(-1),1);
+  assert.equal(series[5].at(-1),0);
+  assert.equal(series[10].at(-1),99970);
 });

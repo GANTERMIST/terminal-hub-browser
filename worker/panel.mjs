@@ -1,4 +1,4 @@
-import { timeline, trends, parts } from "./charts.mjs";
+import { plot, combined } from "./charts.mjs";
 import { hash, valid } from "./auth.mjs";
 import { hub } from "./http.mjs";
 import { quota, localTime } from "./usage.mjs";
@@ -44,6 +44,7 @@ async function update() {
     if (task.signal.aborted) return;
     view.innerHTML = html;
     view.hidden = false;
+    draw();
     statusLine.textContent = "Автообновление каждые 15 с";
   } catch {
     statusLine.textContent = "Нет связи. Показан последний доступный замер.";
@@ -61,10 +62,7 @@ function hide() {
 document.addEventListener("visibilitychange",()=>document.hidden ? hide() : update());
 window.addEventListener("pagehide",hide);
 window.addEventListener("pageshow",e=>{if(e.persisted) update()});
-view.addEventListener("pointerover",e=>{
-  const bar=e.target.closest(".bars span");
-  if (bar) bar.closest("figure").querySelector(".hint").textContent=bar.title;
-});
+${plot}
 timer = setTimeout(update,15000);
 `;
 
@@ -85,22 +83,17 @@ function page(content, status = 200, live = false) {
   button,a{cursor:pointer;text-decoration:none}button:hover,a:hover{border-color:#85f0ca}
   input,.gate button{width:100%;margin:10px 0}.gate button,a{background:#8cebc9;color:#102624;font-weight:650}
   strong{display:block;color:#9cf4d5;font-size:clamp(42px,6vw,68px);letter-spacing:-.05em;line-height:1.15;font-variant-numeric:tabular-nums}
-  progress{width:100%;accent-color:#83ebc7;display:block;margin:20px 0 9px;height:12px}
   small,p,footer{color:#afc4c6;font-size:14px}.warn{color:#ffcb83}article{padding:16px 0;border-top:1px solid #324548}
   article b{font-size:20px}article small{display:block;margin-top:6px}.on{color:#86eec5}.off{color:#c3ced0}
   footer{margin:20px 0}form{margin:0}@media(max-width:740px){.grid{grid-template-columns:1fr}}
   section{min-width:0}.grid{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
-  figure{margin:18px 0 0;--tone:#82e6be}.blue{--tone:#78bffa}.purple{--tone:#c1a8ff}.gold{--tone:#ffca81}
-  .hint,.axis small{font-size:12px;font-variant-numeric:tabular-nums}.hint{color:var(--tone)}
-  .bars{display:flex;height:70px;margin:6px 0 2px;background:repeating-linear-gradient(to top,#314549 0 1px,transparent 1px 50%);align-items:stretch}
-  .bars span{flex:1;display:flex;align-items:end;justify-content:center;min-width:0;cursor:crosshair}
-  .bars span:hover{background:#ffffff24}.bars i{background:var(--tone);width:84%;border-radius:3px 3px 0 0;pointer-events:none;min-height:1px}
-  .bars .gap i{background:#496064;min-height:4px}.presence .bars{height:14px;background:none}.presence .bars i{border-radius:2px}
-  .parts{display:flex;height:10px;border-radius:6px;overflow:hidden;margin:12px 0}
-  .parts i:first-child,.parts~.row:nth-of-type(2) small:before{background:#ffca81}
-  .parts i:nth-child(2),.parts~.row:nth-of-type(3) small:before{background:#82e6be}
-  .parts i:last-child,.parts~.row:nth-of-type(4) small:before{background:#78bffa}
-  .parts~.row small:before{content:"";display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:7px}
+  #chart{margin:12px 0 20px}#chart h2{margin:0}
+  canvas{display:block;width:100%;height:clamp(220px,34vh,340px);margin:18px 0;cursor:crosshair;touch-action:pan-y}
+  #devices{display:flex;gap:6px}#devices [aria-pressed=true]{background:#97edcf;color:#102624}
+  #legend{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(175px,100%),1fr));gap:7px;margin:14px 0}
+  #legend button{font-size:13px;text-align:left;padding:9px 12px;border-left:4px solid var(--tone);font-variant-numeric:tabular-nums}
+  #legend button b{display:block;font-size:16px;color:var(--tone)}#legend [aria-pressed=false]{opacity:.55;text-decoration:line-through}
+  @media(max-width:480px){#legend{grid-template-columns:1fr 1fr}#legend button{padding:8px;font-size:12px}#legend button b{font-size:14px}}
   @media(max-width:740px){.grid{grid-template-columns:1fr}main{margin:2vh auto}.row{gap:5px}}
   </style><main>${content}</main>${live ? `<script nonce="${nonce}">${refresh}</script>` : ""}</html>`, {status, headers:responseHeaders});
 }
@@ -125,10 +118,9 @@ function speed(rows) {
       ${metric("Опрос туда и обратно", ms(r.online ? r.rtt : null))}
       ${metric("Подключений WebSocket за сутки", r.opens)}
       <p>Завершено команд · ${r.count}</p>
-      ${trends(r,r.sampledAt)}
       ${last ? `${metric("Среднее", ms(r.average))}${metric("95-й процентиль", ms(r.p95))}
       <article><small>Последняя команда · ${localTime(new Date(last.finished).toISOString())}</small>
-      <strong style="font-size:34px">${ms(last.total)}</strong>${parts(last)}
+      <strong style="font-size:34px">${ms(last.total)}</strong>
       ${metric("В очереди", ms(last.queued))}
       ${metric("На устройстве", ms(last.execution))}
       ${metric("Передача и обработка", ms(transfer >= 0 ? transfer : null))}</article>` : "<small>Замеры появятся после первой команды.</small>"}
@@ -143,7 +135,7 @@ function devices(rows) {
     return `<article><div class="row"><b>${escape(r.device.toUpperCase())}</b>
       <span class="${r.online ? "on" : "off"}">● ${state}</span></div>
       <small>Последняя связь · ${localTime(r.last_seen)}</small>
-      ${r.build ? `<small>Версия ${escape(r.build)}</small>` : ""}${timeline(r,r.sampledAt)}</article>`;
+      ${r.build ? `<small>Версия ${escape(r.build)}</small>` : ""}</article>`;
   }).join("")}</section>`;
 }
 
@@ -174,13 +166,13 @@ export async function panel(req, env) {
   const fragment = pathname === "/dashboard" && new URL(req.url).searchParams.get("fragment") === "1";
   if (!token || !await store.hasPanel(await digest(token)))
     return fragment ? new Response(null,{status:401,headers}) : login();
-  const [usage, rows] = await Promise.all([quota(env), hub(env).list(true)]);
-  const body = `<div class="grid">${usage}${devices(rows)}</div>${speed(rows)}
+  const history = [];
+  const [usage, rows] = await Promise.all([quota(env,new Date(),history), hub(env).list(true)]);
+  const body = `${combined(rows,history,escape)}<div class="grid">${usage}${devices(rows)}</div>${speed(rows)}
     <footer><span>Обновлено · ${localTime(new Date().toISOString())} · Екатеринбург<br>Квота измеряется каждые 10 минут, пока AR в сети.</span>
     <a href="/">Обновить</a></footer>`;
   if (fragment) return new Response(body,{headers:{...headers,"X-Hub-View":"1"}});
   return page(`<header>${brand}<form action="/logout" method="post"><button>Выйти</button></form></header>
     <div class="row"><h1>Обзор</h1><small id="status" role="status">Автообновление каждые 15 с</small></div>
-    <p>Серые отметки означают, что замера нет. Наведите курсор или коснитесь столбца, чтобы увидеть значение.</p>
     <div id="view">${body}</div>`,200,true);
 }

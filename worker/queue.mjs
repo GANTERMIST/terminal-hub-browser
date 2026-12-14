@@ -89,19 +89,27 @@ export class TerminalHub extends DurableObject {
       const network = Array(60).fill(null);
       for (const point of this.sql.exec("SELECT minute,rtt FROM network_samples WHERE device=? AND minute BETWEEN ? AND ?",row.device,minute-59,minute))
         network[point.minute-minute+59] = {rtt:point.rtt};
+      const reconnects = Array(60).fill(0);
       const links = Array(24).fill(0);
-      for (const point of this.sql.exec("SELECT opened FROM connections WHERE device=? AND opened>? AND opened<=?",row.device,now-86400000,now))
+      for (const point of this.sql.exec("SELECT opened FROM connections WHERE device=? AND opened>? AND opened<=?",row.device,now-86400000,now)) {
         links[23-Math.floor((now-point.opened)/3600000)]++;
+        const index = 59 + Math.floor(point.opened/60000) - minute;
+        if (index >= 0) reconnects[index]++;
+      }
       const opens = links.reduce((sum,n) => sum+n,0);
       const groups = Array.from({length:30}, () => []);
       for (const sample of samples)
-        groups[Math.max(0,29-Math.floor((now-sample.finished)/120000))].push(sample.total);
+        groups[Math.max(0,29-Math.floor((now-sample.finished)/120000))].push(sample);
       const commands = groups.map(values => {
-        values.sort((a,b) => a-b);
+        values.sort((a,b) => a.total-b.total);
         const n = values.length;
-        return {count:n, avg:n ? Math.round(values.reduce((a,b)=>a+b,0)/n) : null, p95:values[Math.ceil(n*0.95)-1] ?? null};
+        const mean = fn => n ? Math.round(values.reduce((sum,v)=>sum+fn(v),0)/n) : null;
+        const known = values.every(v => v.execution != null && v.total >= v.queued + v.execution);
+        return {count:n, avg:mean(v=>v.total), p95:values[Math.ceil(n*0.95)-1]?.total ?? null,
+          queue:mean(v=>v.queued), execution:known ? mean(v=>v.execution) : null,
+          transfer:known ? mean(v=>v.total-v.queued-v.execution) : null};
       });
-      return {...row, sampledAt:now, network, links, commands, opens, rtt: current?.rtt, ws: current?.ws && row.notifications,
+      return {...row, sampledAt:now, network, links, reconnects, commands, opens, rtt: current?.rtt, ws: current?.ws && row.notifications,
         last: samples[0], count,
         average: count ? Math.round(totals.reduce((a,b) => a+b, 0)/count) : null,
         p95: totals[Math.ceil(count*0.95)-1] ?? null };
