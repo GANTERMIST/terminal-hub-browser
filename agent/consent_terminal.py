@@ -137,13 +137,17 @@ def restore_extended():
 
 def revoke_all():
     global extended
+    close_menu()
     extended = False
+    cleared = True
     try:
         (BASE / "extended-consent.json").unlink(missing_ok=True)
     except OSError:
         if not save_decisions(set()):
+            cleared = False
             print("Ошибка отзыва на диске! До перезапуска консоли удалите extended-consent.json.", flush=True)
     mode()
+    return cleared
 
 
 def show_decisions():
@@ -348,121 +352,259 @@ def revoked():
         return True
     return all(_USER32.GetAsyncKeyState(k) & 0x8000 for k in (0x11, 0x12, 0x78))
 
-def show_scope(in_request=False):
+def show_scope():
     remaining = max(0, math.ceil(full_until - time.monotonic()))
     scope = timer_scope()
+    print("\nСостояние и разрешения", flush=True)
     if extended:
-        print("Расширенный режим активен. Сохранённые решения общие для всех подключений к этому устройству.", flush=True)
+        print("Расширенный режим включён. Сохранённые решения общие для всех подключений.", flush=True)
         show_decisions()
-    elif not in_request:
-        print("6 + Enter вне запроса — расширенный режим с запоминанием отдельных решений.", flush=True)
-    if extended:
-        print("6 + Enter при доступном выборе — запомнить именно этот запрос до отзыва.", flush=True)
-    if not in_request:
-        print("7 — инструменты из истории. 1 или Ctrl+Alt+F9 — выйти и отозвать сохранённые решения и таймер.", flush=True)
+    else:
+        print("Расширенный режим выключен.", flush=True)
     if not scope:
         print("Таймер отключён профилем." if extended else "Профиль требует ручного подтверждения. Таймер отключён.", flush=True)
     elif remaining:
         minutes, seconds = divmod(remaining, 60)
         print(f"Осталось {minutes} мин {seconds:02d} с. Таймер общий для подключений к этой консоли.", flush=True)
-        print("1 или Ctrl+Alt+F9 — отозвать таймер и решения расширенного режима.", flush=True)
     else:
         print("Таймер выключен.", flush=True)
     if scope:
-        print(f"Область автоподтверждения — {scope}.", flush=True)
-    if scope and not in_request:
-        print("Вне запроса 2 + Enter включает таймер на 5 часов. 3 / 4 / 5 и Enter — на 15 мин / 1 ч / 3 ч.", flush=True)
-    print("Команды PowerShell и переключение окна требуют согласия на каждый запрос.", flush=True)
-    print("Во время запроса 2 + Enter или Y разрешает только показанное действие. N или Esc — отказать.", flush=True)
-    print("Разовое согласие не переносится на другие запросы или чаты. ? — показать режим.", flush=True)
+        print(f"Таймер распространяется на следующие действия — {scope}.", flush=True)
+    print("PowerShell и переключение окна всегда требуют отдельного согласия.", flush=True)
+
+
+MAIN = ("Состояние и разрешения", "Расширенный режим", "Таймер", "История инструментов",
+        "Вернуться к ручному режиму", "Закрыть меню")
+TIMES = {900: "15 минут", 3600: "1 час", 10800: "3 часа", 18000: "5 часов"}
+SHORTCUTS = {"2": 18000, "3": 900, "4": 3600, "5": 10800}
+ARROWS = {"up": -1, "down": 1}
+menu = None
+selection = 0
+
+
+def read_keypress():
+    key = msvcrt.getwch()
+    if key in ("\x00", "\xe0"):
+        return {"H": "up", "P": "down"}.get(msvcrt.getwch(), "other")
+    return key
+
+
+class Panel:
+    # Перерисовываем только свои строки. При изменении размера выводим меню заново.
+    def __init__(self):
+        self.vt = False
+        self.size = None
+        self.rows = 0
+
+    def enable(self):
+        try:
+            handle = wintypes.HANDLE(msvcrt.get_osfhandle(sys.stdout.fileno()))
+            kernel = ctypes.windll.kernel32
+            flags = wintypes.DWORD()
+            self.vt = (kernel.GetConsoleMode(handle, ctypes.byref(flags)) and
+                       kernel.SetConsoleMode(handle, flags.value | 5))
+        except (OSError, ValueError, AttributeError):
+            self.vt = False
+
+    def clear(self):
+        if self.rows and self.size == self.dimensions():
+            print(f"\x1b[{self.rows}F" + "\x1b[2K\x1b[1E" * self.rows + f"\x1b[{self.rows}F", end="", flush=True)
+        self.rows = 0
+
+    def dimensions(self):
+        if self.vt:
+            try:
+                return os.get_terminal_size(sys.stdout.fileno())
+            except (OSError, ValueError):
+                return None
+
+    def draw(self, lines, active=None):
+        self.clear()
+        self.size = size = self.dimensions()
+        if size and size.columns > 1:
+            rows = sum(max(1, math.ceil(len(line) / size.columns)) for line in lines)
+            if rows < size.lines and all(not line or len(line) % size.columns for line in lines):
+                self.rows = rows
+        if self.vt and active is not None:
+            lines[active] = "\x1b[7m" + lines[active] + "\x1b[0m"
+        print("\n".join(lines), flush=True)
+
+    def choices(self, heading, options, index, back="назад"):
+        lines = [*heading, ""]
+        active = len(lines) + index
+        lines.extend(("  > " if i == index else "    ") + label for i, label in enumerate(options))
+        lines.extend(("", f"  ↑ ↓  выбор     Enter  подтвердить     Esc  {back}"))
+        self.draw(lines, active)
+
+
+panel = Panel()
+
+
+def status_line():
+    remaining = math.ceil(full_until - time.monotonic())
+    label = "Расширенный режим" if extended else "Ручное подтверждение"
+    if remaining > 0:
+        label = "Расширенный режим" if extended else "Автоподтверждение"
+        end = time.strftime("%H:%M:%S", time.localtime(time.time() + remaining))
+        return f"{label}  ·  Таймер до {end}"
+    return label + "  ·  Таймер выключен"
+
+
+def idle():
+    panel.draw(["", "  Terminal Hub  ·  " + status_line(), "  Ожидание запросов. Нажмите Enter, чтобы открыть меню."])
+
+
+def close_menu():
+    global menu, selection, pending_until, pending_extended
+    panel.clear()
+    menu, selection = None, 0
+    pending_until, pending_extended = 0, False
+
 
 def mode(full=False):
-    global full_until, pending_until, warned
+    global full_until, warned
+    close_menu()
     warned = False
-    pending_until = 0
-    automatic = bool(timer_scope())
-    full_until = time.monotonic() + duration if full and automatic else 0
-    label = ("Автоподтверждение до " + time.strftime("%H:%M:%S", time.localtime(time.time()+duration))) if full_until else "Ручное подтверждение"
-    if extended:
-        label = "Расширенный режим" + (" · " + label if full_until else "")
-    ctypes.windll.kernel32.SetConsoleTitleW("Terminal Hub - local confirmations | " + label)
-    print("\n" + label, flush=True)
-    show_scope()
+    full_until = time.monotonic() + duration if full and timer_scope() else 0
+    ctypes.windll.kernel32.SetConsoleTitleW("Terminal Hub - local confirmations | " + status_line())
     audit(f"mode=full seconds={duration}" if full_until else "mode=extended" if extended else "mode=cautious")
+
 
 def expired():
     mode()
     print("Срок автоподтверждения истёк.", flush=True)
     ctypes.windll.user32.MessageBeep(0x40)
 
+
+def menu_content():
+    if menu == "main":
+        hint = (status_line(),
+                "Уже включён. Посмотреть сохранённые разрешения." if extended else "Запомнить решения для отдельных запросов.",
+                "Выбрать время автоподтверждения." if timer_scope() else "Таймер отключён в настройках профиля.",
+                "Посмотреть, какие инструменты запрашивали на этом устройстве.",
+                "Выключить таймер и удалить все сохранённые разрешения.",
+                "Вернуться к ожиданию запросов.")[selection]
+        return ["  Terminal Hub  ·  Меню", "  " + hint], MAIN
+    if menu == "time":
+        return ["  Как долго подтверждать автоматически?", "  " + timer_scope()], tuple(TIMES.values())
+    if menu == "timer":
+        return [f"  Включить таймер на {TIMES[duration]}?", "  " + timer_scope(),
+                "  Для всех подключений к этому устройству."], ("Отмена", "Включить")
+    return ["  Включить расширенный режим?", "  Вы сами выбираете, какие разрешения запомнить.",
+            "  Они действуют для всех подключений до отзыва, даже после перезапуска."], ("Отмена", "Включить")
+
+
+def change_menu(page):
+    global menu, selection
+    menu, selection = page, 0
+    if menu:
+        panel.choices(*menu_content(), selection)
+    else:
+        idle()
+
+
+def apply_mode(remember):
+    global extended
+    close_menu()
+    if remember:
+        if not extended:
+            extended = save_decisions(set())
+            mode()
+    else:
+        mode(True)
+    idle()
+
+
+def navigate(key):
+    global selection, duration
+    if key in ARROWS:
+        selection = min(len(menu_content()[1]) - 1, max(0, selection + ARROWS[key]))
+        panel.choices(*menu_content(), selection)
+    elif key == "\x1b" or (key == "\r" and menu in ("timer", "extended") and selection == 0):
+        change_menu({"main": None, "timer": "time"}.get(menu, "main"))
+    elif key == "\r":
+        if menu == "time":
+            duration = tuple(TIMES)[selection]
+            change_menu("timer")
+        elif menu in ("extended", "timer"):
+            apply_mode(menu == "extended")
+        elif selection == 1 and not extended:
+            change_menu("extended")
+        elif selection == 2 and timer_scope():
+            change_menu("time")
+        else:
+            panel.clear()
+            if selection in (0, 1, 2):
+                show_scope()
+            elif selection == 3:
+                history()
+            elif selection == 4:
+                if revoke_all():
+                    print("Ручной режим. Таймер выключен, сохранённые разрешения отозваны.", flush=True)
+            change_menu(None)
+
+
 def controls():
-    global pending_until, duration, warned, extended, pending_extended
+    global pending_until, duration, warned, pending_extended
     if revoked():
-        if pending_until or full_until or extended or (BASE / "extended-consent.json").exists():
+        if menu or pending_until or full_until or extended or (BASE / "extended-consent.json").exists():
             revoke_all()
+            idle()
         clear_keys()
         return
-    if full_until and 0 < full_until-time.monotonic() <= 600 and not warned:
+    now = time.monotonic()
+    if full_until and 0 < full_until - now <= 600 and not warned:
         warned = True
-        print("До окончания доступа осталось не более 10 минут.", flush=True)
         try:
             (BASE / "warning.flag").touch()
         except OSError:
             pass
-    now = time.monotonic()
     if full_until and now >= full_until:
         expired()
+        idle()
     if pending_until and now >= pending_until:
-        pending_until = 0
-        print("Переключение отменено.", flush=True)
+        close_menu()
+        idle()
     while msvcrt.kbhit():
-        k = msvcrt.getwch()
-        if k in ("\x00", "\xe0"):
-            msvcrt.getwch()
-            pending_until = 0
-        elif k == "?":
-            pending_until = 0
-            show_scope()
-        elif k == "1":
+        k = read_keypress()
+        if k == "1":
             revoke_all()
-        elif k == "7":
-            pending_until = 0
-            history()
-            show_scope()
-        elif k == "6":
-            pending_until = 0
-            if extended:
-                show_scope()
-                continue
-            pending_extended = True
-            pending_until = time.monotonic() + ENTER_WINDOW
-            print("Включить расширенный режим? При запросе 6 + Enter запомнит точные параметры для всех подключений "
-                  "к этому устройству до отзыва, включая после перезапуска. Enter — включить, Esc — отмена.", flush=True)
-        elif k in ("2","3","4","5"):
-            if not timer_scope():
-                pending_until = 0
-                print("Запроса нет. Таймер отключён профилем. Дождитесь показа действия. ? — показать режим.", flush=True)
-                continue
-            pending_extended = False
-            duration = {"2":18000,"3":900,"4":3600,"5":10800}[k]
-            pending_until = time.monotonic() + ENTER_WINDOW
-            print(f"Включить автоподтверждение на {duration//60} мин? Область действия — {timer_scope()}. "
-                  "Таймер общий для подключений к этой консоли. PowerShell и смена фокуса требуют отдельного согласия. Enter — да, Esc — отмена.", flush=True)
-        elif k == "\r" and time.monotonic() < pending_until:
-            if pending_extended:
-                pending_until = 0
-                extended = save_decisions(set())
-                mode()
-                if extended:
-                    print("Режим включён. 7 — открыть список инструментов из истории.", flush=True)
+            idle()
+        elif k in ("?", "7"):
+            close_menu()
+            if k == "7":
+                history()
             else:
-                mode(True)
-        else:
-            pending_until = 0
+                show_scope()
+            idle()
+        elif k == "6" or k in SHORTCUTS:
+            close_menu()
+            if (k == "6" and extended) or (k in SHORTCUTS and not timer_scope()):
+                show_scope()
+                idle()
+                continue
+            pending_extended = k == "6"
+            pending_until = time.monotonic() + ENTER_WINDOW
+            if pending_extended:
+                msg = ["Включить расширенный режим?", "Выбранные разрешения общие для всех подключений до отзыва."]
+            else:
+                duration = SHORTCUTS[k]
+                msg = [f"Включить таймер на {TIMES[duration]} для всех подключений?", timer_scope()]
+            panel.draw([*msg, "Enter — включить, Esc — отмена."])
+        elif pending_until:
+            if k == "\r" and time.monotonic() < pending_until:
+                apply_mode(pending_extended)
+            else:
+                close_menu()
+                idle()
+        elif menu:
+            navigate(k)
+        elif k == "\r":
+            change_menu("main")
+
 
 def ask(item):
-    global pending_until
-    pending_until = 0
+    close_menu()
     reason = "expired"
     req = item["request"]
     if not request_valid(req):
@@ -473,7 +615,7 @@ def ask(item):
         item["done"].set()
         return
     print("\n" + "-" * 56)
-    print("ПРОВЕРКА РАЗРЕШЕНИЯ", flush=True)
+    print("Запрошено действие", flush=True)
     for line in req["description"].split("\n"):
         print("  " + safe_text(line), flush=True)
     if req.get("scope") == "workspace_metadata":
@@ -489,32 +631,41 @@ def ask(item):
     delay = math.inf
     if req.get("manual") is False and time.monotonic() < full_until:
         delay = RESOURCE_APPROVE_AFTER if req.get("scope") == "resource_monitor" else AUTO_APPROVE_AFTER
-    if reuse:
-        print("Найдено сохранённое разрешение для этого запроса.", flush=True)
-    elif key_id:
-        print("6 + Enter — разрешить и запомнить именно этот запрос для всех подключений до отзыва.", flush=True)
-        if math.isfinite(delay):
-            print(f"Автоподтверждение через {delay * 1000:g} мс.", flush=True)
-    elif math.isinf(delay):
-        if req.get("manual", True):
-            if can_remember(req):
-                print("Нужно ручное подтверждение. Для запоминания включите расширенный режим вне запроса.", flush=True)
-            else:
-                print("Для этого действия всегда нужно отдельное согласие, даже при включённом таймере.", flush=True)
-        else:
-            print("Нужно ручное подтверждение.", flush=True)
-    else:
-        print(f"Автоподтверждение через {delay * 1000:g} мс.", flush=True)
     if target is not None:
-        print("Подтверждение может вернуть фокус из консоли в исходное окно.", flush=True)
-    if not reuse:
-        clear_keys()
-        print("2 + Enter или Y — разрешить только этот запрос. N или Esc — отказать.", flush=True)
-    persist = False
-    accepted = False
+        print("После подтверждения фокус может вернуться в исходное окно.", flush=True)
+    options = ["Отклонить", "Разрешить один раз"]
+    if key_id:
+        options.append("Разрешить и запомнить")
+    index = 0
+    saving = False
     confirm_until = 0
+    shortcut = None
+    accepted = False
     auto_at = time.monotonic() + delay
     focus_warning = False
+
+    def draw_request():
+        if saving:
+            panel.choices(["  Запомнить это действие с теми же параметрами?",
+                           "  Для всех подключений до отзыва, даже после перезапуска."],
+                          ("Отклонить", "Разрешить и запомнить"), index, "отклонить")
+        else:
+            heading = ["  Разрешить действие?"]
+            if math.isfinite(auto_at):
+                heading.append(f"  Автоподтверждение через {delay:g} с. Стрелки остановят отсчёт.")
+            panel.choices(heading, options, index, "отклонить")
+
+    if reuse:
+        print("Найдено сохранённое разрешение для этого запроса.", flush=True)
+    else:
+        if target is not None and foreground_window() != target:
+            auto_at = math.inf
+            focus_warning = True
+            print("Фокус изменился. Требуется ручное подтверждение.", flush=True)
+        draw_request()
+        clear_keys()
+        if math.isfinite(auto_at):
+            auto_at = time.monotonic() + delay
     while time.monotonic() < req["deadline"]:
         if revoked():
             revoke_all()
@@ -522,7 +673,7 @@ def ask(item):
             break
         if reuse:
             if msvcrt.kbhit():
-                if msvcrt.getwch() == "1":
+                if read_keypress() == "1":
                     revoke_all()
                 reason = "denied"
                 break
@@ -531,60 +682,75 @@ def ask(item):
             break
         if confirm_until and time.monotonic() >= confirm_until:
             confirm_until = 0
-            print("Время ввода истекло. Повторите выбор.", flush=True)
+            shortcut = None
+            draw_request()
         if msvcrt.kbhit():
-            key = msvcrt.getwch()
-            if key in ("\x00", "\xe0"):
-                msvcrt.getwch()
-                confirm_until = 0
-                continue
-            if key == "?":
-                confirm_until = 0
-                auto_at = math.inf
-                show_scope(in_request=True)
-                print("Текущий запрос ждёт ручного ответа. Срок запроса не продлён.", flush=True)
-                continue
+            key = read_keypress()
+            auto_at = math.inf
             if key == "1":
                 revoke_all()
                 reason = "revoked"
                 break
-            if key == "6" and key_id:
-                auto_at = math.inf
-                persist = True
-                confirm_until = min(time.monotonic() + ENTER_WINDOW, req["deadline"])
-                print("Enter — разрешить и запомнить до отзыва для всех подключений. Esc — отказать.", flush=True)
-                continue
-            if key == "2":
-                persist = False
-                auto_at = math.inf
-                confirm_until = min(time.monotonic() + ENTER_WINDOW, req["deadline"])
-                remaining = max(0, math.ceil(confirm_until - time.monotonic()))
-                print(f"Enter — разрешить один раз (осталось до {remaining} с). Esc — отказать.", flush=True)
-                continue
-            if key.lower() == "y" or (key == "\r" and time.monotonic() < confirm_until):
-                reason = "manual" if key.lower() == "y" else "manual_2_enter"
-                if persist and key == "\r":
-                    reason = "save"
-                accepted = target is None or restore_after_explicit_confirmation(target)
-                if not accepted:
-                    reason = "focus_changed"
-                    print("Не удалось вернуть фокус исходному окну. Ввод отменён.", flush=True)
-                break
-            confirm_until = 0
             if key.lower() == "n" or key == "\x1b":
                 reason = "denied"
                 break
+            if key == "2" or (key == "6" and key_id):
+                index, saving = 0, False
+                shortcut = key
+                confirm_until = min(time.monotonic() + ENTER_WINDOW, req["deadline"])
+                action = "разрешить один раз" if key == "2" else "запомнить до отзыва для всех подключений"
+                panel.draw([f"Enter — {action}. Esc — отклонить."])
+                continue
+            if key == "\r":
+                if shortcut and time.monotonic() < confirm_until:
+                    reason = "save" if shortcut == "6" else "manual_2_enter"
+                elif index == 0:
+                    reason = "denied"
+                    break
+                elif index == 2:
+                    saving, index = True, 0
+                    draw_request()
+                    continue
+                else:
+                    reason = "save" if saving else "manual"
+            elif key.lower() == "y":
+                reason = "manual"
+            else:
+                if key == "?":
+                    panel.clear()
+                    show_scope()
+                if key in ARROWS and not shortcut:
+                    limit = 1 if saving else len(options) - 1
+                    index = min(limit, max(0, index + ARROWS[key]))
+                else:
+                    index, saving = 0, False
+                confirm_until, shortcut = 0, None
+                draw_request()
+                continue
+            accepted = target is None or restore_after_explicit_confirmation(target)
+            if not accepted:
+                reason = "focus_changed"
+                panel.clear()
+                print("Не удалось вернуть фокус исходному окну. Ввод отменён.", flush=True)
+            break
         if full_until and time.monotonic() >= full_until:
             expired()
+            auto_at = math.inf
+            confirm_until, shortcut = 0, None
+            draw_request()
         if target is not None and not focus_warning and foreground_window() != target:
             auto_at = math.inf
             focus_warning = True
-            print("Фокус изменился. Подтвердите вручную через 2 + Enter или Y.", flush=True)
+            panel.clear()
+            print("Фокус изменился. Требуется ручное подтверждение.", flush=True)
+            confirm_until, shortcut = 0, None
+            draw_request()
         if time.monotonic() >= auto_at and time.monotonic() < full_until:
             reason = "resources" if req.get("scope") == "resource_monitor" else "full"
             accepted = True
             break
         time.sleep(0.01)
+    panel.clear()
     if accepted and revoked():
         revoke_all()
         accepted = False
@@ -624,35 +790,25 @@ def main():
         raise RuntimeError("Terminal Hub confirmation console already running")
     kernel.SetConsoleTitleW("Terminal Hub - local confirmations")
     requests = queue.Queue(maxsize=1)
-    log = BASE / "agent.log"
-    pos = log.stat().st_size if log.exists() else 0
     with Listener(PIPE, family="AF_PIPE", authkey=read_key(create=True)) as listener:
         threading.Thread(target=serve, args=(listener, requests), daemon=True).start()
         clear_keys()
+        panel.enable()
         restore_extended()
         mode()
-        print("Оставьте окно открытым.", flush=True)
+        print("Оставьте окно открытым. Журнал операций доступен в панели Terminal Hub.", flush=True)
+        idle()
         while True:
             controls()
             try:
                 item = requests.get(timeout=0.15)
             except queue.Empty:
-                if log.exists():
-                    try:
-                        with log.open("r", encoding="utf-8", errors="replace") as f:
-                            if log.stat().st_size < pos:
-                                pos = 0
-                            f.seek(pos)
-                            for line in f:
-                                print(safe_text(line.rstrip("\r\n")), flush=True)
-                            pos = f.tell()
-                    except (OSError, ValueError):
-                        pass
                 continue
             try:
                 ask(item)
             finally:
                 item["done"].set()
+                idle()
 
 
 if __name__ == "__main__":

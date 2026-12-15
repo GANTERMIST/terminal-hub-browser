@@ -21,10 +21,10 @@ $state.Enabled=$false
 $toggle=Add-ItemAction 'Пауза' {
   if(Test-Path $pause){Remove-Item -LiteralPath $pause}else{New-Item $pause -ItemType File | Out-Null}
 }
-[void](Add-ItemAction 'Осторожный режим' {New-Item "$base\revoke.flag" -Force -ItemType File | Out-Null})
+[void](Add-ItemAction 'Отозвать разрешения и выключить таймер' {New-Item "$base\revoke.flag" -Force -ItemType File | Out-Null})
 [void](Add-ItemAction 'Открыть консоль подтверждений' {
   $w=New-Object -ComObject WScript.Shell
-  if(!$w.AppActivate('Terminal Hub - local confirmations')){[Windows.Forms.MessageBox]::Show('Откройте консоль Terminal Hub. Проверьте действие и нажмите 2 и Enter для разового подтверждения.') }
+  if(!$w.AppActivate('Terminal Hub - local confirmations')){[Windows.Forms.MessageBox]::Show('Откройте консоль Terminal Hub. Нажмите Enter для меню. При запросе выберите ответ стрелками и нажмите Enter.') }
 })
 [void](Add-ItemAction 'Перезапустить Terminal Hub' {
   Start-Process powershell.exe -ArgumentList ('-NoProfile -File "'+$root+'\Hub.ps1" -Mode Launch')
