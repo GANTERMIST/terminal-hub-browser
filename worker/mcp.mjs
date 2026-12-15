@@ -38,6 +38,9 @@ export const mcpHandler = {
           capabilities: { tools: {} },
           serverInfo: { name: "Terminal Hub", version: project.version + "." + project.build },
           instructions:
+            "Сначала используй подходящую встроенную диагностику. Для проверки приложения используй app_check. " +
+            "Каждый PowerShell требует внимания владельца. Объединяй связанные проверки только для чтения в один запрос на одном устройстве. " +
+            "Не собирай лишние данные. Запуск программ и изменения запрашивай отдельно. Не повторяй отклонённое действие. " +
             "For long actions use job_submit then job_status. Do not retry a timed out action automatically.",
         };
         break;

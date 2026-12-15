@@ -1,8 +1,10 @@
 import {transferSpec} from "./transfer.mjs";
 import { codexTools } from "./codex-tools.mjs";
 import { adminTools, BASE64_LIMIT, validateValue } from "../admin-tools.mjs";
+import { appName } from "./app-check.mjs";
 
 const descriptions = {
+  app_check: "Для проверки приложения сначала используй app_check вместо серии вызовов PowerShell. Одно локальное подтверждение для проверки процесса, типовых путей и подписей до трёх последних EXE с этим префиксом в Downloads. Не запускает файлы. Отсутствие совпадений не исключает установку.",
   clipboard_read:"Read clipboard text with consent",
   clipboard_write:"Replace clipboard text with consent",
   window_list:"List visible windows with titles",
@@ -43,6 +45,7 @@ const dev = {
 const int = (min, max) => ({ type: "integer", minimum: min, maximum: max });
 const point = { x: int(0, 20000), y: int(0, 20000) };
 const extras = {
+  app_check: {name: appName},
   clipboard_write:{text:{type:"string",minLength:1,maxLength:4096}},
   window_focus:{pid:int(1,2147483647)},
   open_url: { url: { type: "string", minLength: 1, maxLength: 2048 } },
@@ -76,6 +79,7 @@ for (const name of ["mouse_click", "mouse_scroll", "keyboard_keys", "keyboard_te
   };
 }
 const required = {
+  app_check: ["name"],
   clipboard_write:["text"],window_focus:["pid"],
   open_url: ["url"],
   youtube_search: ["query"],
@@ -86,6 +90,7 @@ const required = {
   call_local_mcp: ["source", "tool", "args"],
 };
 const readOnly = new Set([
+  "app_check",
   "system_status",
   "cpu_info",
   "memory_info",
@@ -115,6 +120,7 @@ for (const [name, spec] of Object.entries(adminTools)) {
   required[name] = spec.required;
   if (spec.readOnly) readOnly.add(name);
 }
+descriptions.powershell_run += " Каждый вызов требует отдельного согласия. Для проверки программ используй app_check. Для других проверок одной задачи объединяй связанные операции только чтения в один понятный скрипт. Изменения и запуск программ согласуй отдельно.";
 const jobId = { type: "string", pattern: "^[0-9a-f-]{36}$", minLength: 36, maxLength: 36 };
 export const tools = [
   transferSpec,

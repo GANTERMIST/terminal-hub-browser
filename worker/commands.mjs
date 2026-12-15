@@ -1,3 +1,4 @@
+import { appCheckArgs } from "./app-check.mjs";
 import { hub } from "./http.mjs";
 import { devices, normalize } from "../devices.mjs";
 import { validate } from "./tool-catalog.mjs";
@@ -8,6 +9,12 @@ import project from "../agent/project.json" with { type: "json" };
 
 const text = (value) => ({ content: [{ type: "text", text: JSON.stringify(value) }] });
 async function submit(env, name, args) {
+  if (name === "app_check") {
+    if (!visible(name)) throw Error("Tool disabled");
+    validate(name, args);
+    args = { device: args.device, ...appCheckArgs(args) };
+    name = "powershell_run";
+  }
   if (!toolAllowed(name, args)) throw Error("Tool denied by policy");
   validate(name, args);
   const target = normalize(args.device);

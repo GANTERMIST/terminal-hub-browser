@@ -21,5 +21,6 @@ export function toolAllowed(name, args = {}) {
   return name !== "call_local_mcp" || localAllowed(args.source, args.tool, args.args);
 }
 export function visible(name) {
+  if (name === "app_check") return policy.actions.includes("powershell_run");
   return ["call_local_mcp", "powershell_run"].includes(name) ? policy.actions.includes(name) : toolAllowed(name);
 }
