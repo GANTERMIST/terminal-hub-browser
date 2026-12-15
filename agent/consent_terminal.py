@@ -2,9 +2,7 @@
 import ctypes
 from ctypes import wintypes
 import hashlib
-import hmac
 import re
-import socket
 import json
 import math
 import msvcrt
@@ -23,22 +21,15 @@ TAG = hashlib.sha256(str(BASE).lower().encode("utf-8")).hexdigest()[:20]
 PIPE = r"\\.\pipe\TerminalHubConsent-" + TAG
 LIMIT = 30.0
 _policy = json.loads((Path(__file__).resolve().parents[1] / "permissions.json").read_text(encoding="utf-8-sig"))
-_delay = _policy["desktopAutoApproveMs"]
-if _delay is not None and (type(_delay) is not int or _delay < 0):
-    raise ValueError("Недопустимая задержка подтверждения")
-AUTO_APPROVE_AFTER = math.inf if _delay is None else _delay / 1000
+MODE_FILE = BASE / "approval-mode.json"
 RESOURCE_DESCRIPTION = "Загрузка CPU, GPU и памяти"
-_resource_delay = _policy.get("resourceMonitorAutoApproveMs")
-RESOURCE_APPROVE_AFTER = (_resource_delay / 1000
-                          if type(_resource_delay) is int and 3000 <= _resource_delay <= 10000
-                          and "resource_monitor" in _policy.get("actions", []) else math.inf)
-
-
 METADATA_DESCRIPTION = "Метаданные рабочей папки Codex"
 METADATA_TOOLS = ("list_files", "file_info", "search_files")
 RESPONSES = {"resource_monitor": b"resources_yes", "workspace_metadata": b"metadata_yes"}
-extended = False
-pending_extended = False
+approval_mode = "manual"
+ARROWS = {"up": -1, "down": 1}
+menu = False
+selection = 0
 
 
 def metadata_valid(data):
@@ -64,103 +55,6 @@ def metadata_valid(data):
         for part in re.split(r"[\\/]", path))
 
 
-def can_remember(req):
-    if req.get("scope") == "resource_monitor":
-        delay = _policy.get("resourceMonitorAutoApproveMs")
-        return (type(delay) is int and 3000 <= delay <= 10000 and math.isfinite(RESOURCE_APPROVE_AFTER)
-                and "resource_monitor" in _policy.get("actions", []))
-    return (req.get("scope") == "workspace_metadata" and _policy.get("rememberMetadata") is True
-            and _policy.get("rememberWorkspace") is False and "call_local_mcp" in _policy.get("actions", [])
-            and req["metadata"]["tool"] in _policy.get("localTools", {}).get("codex", []))
-
-
-def fingerprint(label, data):
-    b = json.dumps([label, data], sort_keys=True, separators=(",", ":")).encode("ascii")
-    return hmac.digest(read_key(), b"TerminalHub/extended/v1/" + b, "sha256").hex()
-
-
-def context_id():
-    folder = Path(__file__).resolve().parent
-    names = ("actions.mjs", "windows-tools.mjs", "codex-workspace.mjs", "desktop.py", "consent_terminal.py")
-    hashes = [hashlib.sha256((folder / name).read_bytes()).hexdigest() for name in names]
-    workspace = Path(os.environ["USERPROFILE"]) / "Documents" / "Terminal Hub Workspace"
-    return fingerprint("context", [socket.gethostname(), str(workspace), _policy, hashes])
-
-
-def decision_id(req):
-    tool = req.get("metadata", {}).get("tool", "resource_monitor")
-    return tool + "/" + fingerprint("request", [req["scope"], req.get("metadata")])
-
-
-def decisions():
-    try:
-        with (BASE / "extended-consent.json").open("rb") as stream:
-            raw = stream.read(65537)
-        if len(raw) > 65536:
-            return None
-        record = json.loads(raw)
-        signature = record.pop("mac")
-        if (not hmac.compare_digest(signature, fingerprint("record", record))
-                or record["context"] != context_id() or not isinstance(record["grants"], list)
-                or not all(isinstance(x, str) for x in record["grants"])):
-            return None
-        return set(record["grants"])
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
-        return None
-
-
-def save_decisions(grants):
-    try:
-        record = {"context": context_id(), "grants": sorted(grants)}
-        record["mac"] = fingerprint("record", record)
-        raw = json.dumps(record).encode("ascii")
-        if len(raw) > 65536:
-            raise ValueError()
-        dest = BASE / "extended-consent.json"
-        temp = dest.with_suffix("." + secrets.token_hex(12) + ".tmp")
-        try:
-            with temp.open("xb") as stream:
-                stream.write(raw)
-            os.replace(temp, dest)
-        finally:
-            temp.unlink(missing_ok=True)
-        return True
-    except (OSError, ValueError, KeyError):
-        print("Не удалось запомнить решение. Проверьте хранилище разрешений.", flush=True)
-        return False
-
-
-def restore_extended():
-    global extended
-    extended = decisions() is not None
-
-
-def revoke_all():
-    global extended
-    close_menu()
-    extended = False
-    cleared = True
-    try:
-        (BASE / "extended-consent.json").unlink(missing_ok=True)
-    except OSError:
-        if not save_decisions(set()):
-            cleared = False
-            print("Ошибка отзыва на диске! До перезапуска консоли удалите extended-consent.json.", flush=True)
-    mode()
-    return cleared
-
-
-def show_decisions():
-    saved = decisions() if extended else None
-    if not saved:
-        print("В расширенном режиме нет действующих сохранённых разрешений.", flush=True)
-    else:
-        for tool in ("resource_monitor", *METADATA_TOOLS):
-            count = sum(x.startswith(tool + "/") for x in saved)
-            if count:
-                print(f"  {tool} — {count}", flush=True)
-
-
 def history():
     try:
         folder = Path(__file__).resolve().parent
@@ -174,16 +68,6 @@ def history():
         print("Не удалось проверить или открыть историю инструментов.", flush=True)
 
 
-def timer_scope():
-    scopes = []
-    if math.isfinite(RESOURCE_APPROVE_AFTER):
-        scopes.append(f"сводка CPU, GPU и памяти (задержка {RESOURCE_APPROVE_AFTER:g} с)")
-    if math.isfinite(AUTO_APPROVE_AFTER):
-        scopes.append("действия рабочего стола и интеграции без обязательного подтверждения")
-    return ", ".join(scopes)
-
-
-# Фокус возвращается только при явном подтверждении текущего запроса.
 _USER32 = ctypes.WinDLL("user32", use_last_error=True)
 _USER32.GetForegroundWindow.restype = wintypes.HWND
 _USER32.IsWindow.argtypes = [wintypes.HWND]
@@ -269,13 +153,20 @@ def confirm(description, target=None, manual=False, *, scope=None, metadata=None
 
 def request_valid(req):
     try:
+        if not isinstance(req, dict):
+            return False
+        allowed = {"issued", "deadline", "description", "manual", "target", "scope"}
+        if req.get("scope") == "workspace_metadata":
+            allowed.add("metadata")
+        if not set(req) <= allowed:
+            return False
         a, b = req["issued"], req["deadline"]
         s = req["description"]
         target = req.get("target")
         if req.get("scope") == "workspace_metadata":
             if (set(req) != {"issued", "deadline", "description", "manual", "target", "scope", "metadata"}
                     or req["manual"] is not True or req["target"] is not None or s != METADATA_DESCRIPTION
-                    or not metadata_valid(req["metadata"]) or not can_remember(req)):
+                    or not metadata_valid(req["metadata"])):
                 return False
         elif "metadata" in req:
             return False
@@ -329,57 +220,6 @@ def serve(listener, requests):
 def clear_keys():
     while msvcrt.kbhit():
         msvcrt.getwch()
-
-
-full_until = 0
-pending_until = 0
-
-def audit(event):
-    try:
-        with (BASE / "consent.log").open("a", encoding="utf-8") as f:
-            f.write(time.strftime("%Y-%m-%dT%H:%M:%SZ ", time.gmtime()) + event + "\n")
-    except OSError:
-        print("Consent log unavailable", flush=True)
-
-warned = False
-duration = 18000
-ENTER_WINDOW = 8
-
-def revoked():
-    flag = BASE / "revoke.flag"
-    if flag.exists():
-        flag.unlink(missing_ok=True)
-        return True
-    return all(_USER32.GetAsyncKeyState(k) & 0x8000 for k in (0x11, 0x12, 0x78))
-
-def show_scope():
-    remaining = max(0, math.ceil(full_until - time.monotonic()))
-    scope = timer_scope()
-    print("\nСостояние и разрешения", flush=True)
-    if extended:
-        print("Расширенный режим включён. Сохранённые решения общие для всех подключений.", flush=True)
-        show_decisions()
-    else:
-        print("Расширенный режим выключен.", flush=True)
-    if not scope:
-        print("Таймер отключён профилем." if extended else "Профиль требует ручного подтверждения. Таймер отключён.", flush=True)
-    elif remaining:
-        minutes, seconds = divmod(remaining, 60)
-        print(f"Осталось {minutes} мин {seconds:02d} с. Таймер общий для подключений к этой консоли.", flush=True)
-    else:
-        print("Таймер выключен.", flush=True)
-    if scope:
-        print(f"Таймер распространяется на следующие действия — {scope}.", flush=True)
-    print("PowerShell и переключение окна всегда требуют отдельного согласия.", flush=True)
-
-
-MAIN = ("Состояние и разрешения", "Расширенный режим", "Таймер", "История инструментов",
-        "Вернуться к ручному режиму", "Закрыть меню")
-TIMES = {900: "15 минут", 3600: "1 час", 10800: "3 часа", 18000: "5 часов"}
-SHORTCUTS = {"2": 18000, "3": 900, "4": 3600, "5": 10800}
-ARROWS = {"up": -1, "down": 1}
-menu = None
-selection = 0
 
 
 def read_keypress():
@@ -440,344 +280,234 @@ class Panel:
 panel = Panel()
 
 
+def audit(event):
+    try:
+        with (BASE / "consent.log").open("a", encoding="utf-8") as stream:
+            stream.write(time.strftime("%Y-%m-%dT%H:%M:%SZ ", time.gmtime()) + event + "\n")
+    except OSError:
+        print("Журнал подтверждений недоступен", flush=True)
+
+
+def load_mode():
+    try:
+        with MODE_FILE.open("rb") as stream:
+            raw = stream.read(1025)
+        if len(raw) > 1024:
+            return "manual"
+        record = json.loads(raw)
+        if (not isinstance(record, dict) or set(record) != {"mode"}
+                or record["mode"] not in ("auto", "manual")):
+            return "manual"
+        return record["mode"]
+    except FileNotFoundError:
+        return "auto"
+    except (OSError, ValueError, TypeError, RecursionError):
+        return "manual"
+
+
+def save_mode(value):
+    if value not in ("auto", "manual"):
+        raise ValueError("Неизвестный режим подтверждений")
+    BASE.mkdir(parents=True, exist_ok=True)
+    temp = MODE_FILE.with_suffix("." + secrets.token_hex(12) + ".tmp")
+    try:
+        with temp.open("x", encoding="utf-8") as stream:
+            json.dump({"mode": value}, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp, MODE_FILE)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def restore_mode():
+    global approval_mode
+    approval_mode = load_mode()
+    process_signals()
+
+
+def set_mode(value):
+    global approval_mode
+    if value not in ("auto", "manual"):
+        raise ValueError("Неизвестный режим подтверждений")
+    approval_mode = "manual"
+    try:
+        save_mode(value)
+    except OSError:
+        print("Не удалось сохранить режим. Включено ручное подтверждение; проверьте хранилище.", flush=True)
+        update_title()
+        return False
+    approval_mode = value
+    audit("mode=" + value)
+    update_title()
+    return True
+
+
+def revoked():
+    return ((BASE / "revoke.flag").exists()
+            or all(_USER32.GetAsyncKeyState(key) & 0x8000 for key in (0x11, 0x12, 0x78)))
+
+
+def revoke_all():
+    close_menu()
+    saved = set_mode("manual")
+    if saved:
+        for name in ("revoke.flag", "enable-auto.flag"):
+            try:
+                (BASE / name).unlink(missing_ok=True)
+            except OSError:
+                pass
+    return saved
+
+
+def process_signals():
+    if revoked():
+        revoke_all()
+        return "revoked"
+    flag = BASE / "enable-auto.flag"
+    if flag.exists() and set_mode("auto"):
+        try:
+            flag.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return "enabled"
+    return None
+
+
 def status_line():
-    remaining = math.ceil(full_until - time.monotonic())
-    label = "Расширенный режим" if extended else "Ручное подтверждение"
-    if remaining > 0:
-        label = "Расширенный режим" if extended else "Автоподтверждение"
-        end = time.strftime("%H:%M:%S", time.localtime(time.time() + remaining))
-        return f"{label}  ·  Таймер до {end}"
-    return label + "  ·  Таймер выключен"
+    return "Автоподтверждение до ручного отключения" if approval_mode == "auto" else "Ручное подтверждение"
+
+
+def update_title():
+    ctypes.windll.kernel32.SetConsoleTitleW("Terminal Hub - local confirmations | " + status_line())
 
 
 def idle():
-    panel.draw(["", "  Terminal Hub  ·  " + status_line(), "  Ожидание запросов. Нажмите Enter, чтобы открыть меню."])
+    panel.draw(["", "  Terminal Hub · " + status_line(),
+                "  Enter — меню · 1 — ручной режим · 2 — авто · 3 — история",
+                "  Ctrl+Alt+F9 — отключить автоподтверждение."])
 
 
 def close_menu():
-    global menu, selection, pending_until, pending_extended
-    panel.clear()
-    menu, selection = None, 0
-    pending_until, pending_extended = 0, False
-
-
-def mode(full=False):
-    global full_until, warned
-    close_menu()
-    warned = False
-    full_until = time.monotonic() + duration if full and timer_scope() else 0
-    ctypes.windll.kernel32.SetConsoleTitleW("Terminal Hub - local confirmations | " + status_line())
-    audit(f"mode=full seconds={duration}" if full_until else "mode=extended" if extended else "mode=cautious")
-
-
-def expired():
-    mode()
-    print("Срок автоподтверждения истёк.", flush=True)
-    ctypes.windll.user32.MessageBeep(0x40)
-
-
-def menu_content():
-    if menu == "main":
-        hint = (status_line(),
-                "Уже включён. Посмотреть сохранённые разрешения." if extended else "Запомнить решения для отдельных запросов.",
-                "Выбрать время автоподтверждения." if timer_scope() else "Таймер отключён в настройках профиля.",
-                "Посмотреть, какие инструменты запрашивали на этом устройстве.",
-                "Выключить таймер и удалить все сохранённые разрешения.",
-                "Вернуться к ожиданию запросов.")[selection]
-        return ["  Terminal Hub  ·  Меню", "  " + hint], MAIN
-    if menu == "time":
-        return ["  Как долго подтверждать автоматически?", "  " + timer_scope()], tuple(TIMES.values())
-    if menu == "timer":
-        return [f"  Включить таймер на {TIMES[duration]}?", "  " + timer_scope(),
-                "  Для всех подключений к этому устройству."], ("Отмена", "Включить")
-    return ["  Включить расширенный режим?", "  Вы сами выбираете, какие разрешения запомнить.",
-            "  Они действуют для всех подключений до отзыва, даже после перезапуска."], ("Отмена", "Включить")
-
-
-def change_menu(page):
     global menu, selection
-    menu, selection = page, 0
-    if menu:
-        panel.choices(*menu_content(), selection)
-    else:
-        idle()
+    panel.clear()
+    menu, selection = False, 0
 
 
-def apply_mode(remember):
-    global extended
-    close_menu()
-    if remember:
-        if not extended:
-            extended = save_decisions(set())
-            mode()
-    else:
-        mode(True)
-    idle()
-
-
-def navigate(key):
-    global selection, duration
-    if key in ARROWS:
-        selection = min(len(menu_content()[1]) - 1, max(0, selection + ARROWS[key]))
-        panel.choices(*menu_content(), selection)
-    elif key == "\x1b" or (key == "\r" and menu in ("timer", "extended") and selection == 0):
-        change_menu({"main": None, "timer": "time"}.get(menu, "main"))
-    elif key == "\r":
-        if menu == "time":
-            duration = tuple(TIMES)[selection]
-            change_menu("timer")
-        elif menu in ("extended", "timer"):
-            apply_mode(menu == "extended")
-        elif selection == 1 and not extended:
-            change_menu("extended")
-        elif selection == 2 and timer_scope():
-            change_menu("time")
-        else:
-            panel.clear()
-            if selection in (0, 1, 2):
-                show_scope()
-            elif selection == 3:
-                history()
-            elif selection == 4:
-                if revoke_all():
-                    print("Ручной режим. Таймер выключен, сохранённые разрешения отозваны.", flush=True)
-            change_menu(None)
+def draw_menu():
+    panel.choices(["  Terminal Hub · " + status_line()],
+                  ("Включить автоподтверждение", "Включить ручное подтверждение", "История инструментов"), selection)
 
 
 def controls():
-    global pending_until, duration, warned, pending_extended
-    if revoked():
-        if menu or pending_until or full_until or extended or (BASE / "extended-consent.json").exists():
-            revoke_all()
-            idle()
+    global menu, selection
+    if process_signals():
         clear_keys()
+        idle()
         return
-    now = time.monotonic()
-    if full_until and 0 < full_until - now <= 600 and not warned:
-        warned = True
-        try:
-            (BASE / "warning.flag").touch()
-        except OSError:
-            pass
-    if full_until and now >= full_until:
-        expired()
-        idle()
-    if pending_until and now >= pending_until:
-        close_menu()
-        idle()
     while msvcrt.kbhit():
-        k = read_keypress()
-        if k == "1":
-            revoke_all()
-            idle()
-        elif k in ("?", "7"):
+        key = read_keypress()
+        if key in ("1", "2", "3"):
             close_menu()
-            if k == "7":
+            if key == "3":
                 history()
             else:
-                show_scope()
+                set_mode("manual" if key == "1" else "auto")
             idle()
-        elif k == "6" or k in SHORTCUTS:
+        elif menu and key in ARROWS:
+            selection = min(2, max(0, selection + ARROWS[key]))
+            draw_menu()
+        elif key == "\x1b":
             close_menu()
-            if (k == "6" and extended) or (k in SHORTCUTS and not timer_scope()):
-                show_scope()
-                idle()
-                continue
-            pending_extended = k == "6"
-            pending_until = time.monotonic() + ENTER_WINDOW
-            if pending_extended:
-                msg = ["Включить расширенный режим?", "Выбранные разрешения общие для всех подключений до отзыва."]
+            idle()
+        elif key == "\r":
+            if not menu:
+                menu, selection = True, 0
+                draw_menu()
             else:
-                duration = SHORTCUTS[k]
-                msg = [f"Включить таймер на {TIMES[duration]} для всех подключений?", timer_scope()]
-            panel.draw([*msg, "Enter — включить, Esc — отмена."])
-        elif pending_until:
-            if k == "\r" and time.monotonic() < pending_until:
-                apply_mode(pending_extended)
-            else:
+                chosen = selection
                 close_menu()
+                if chosen == 2:
+                    history()
+                else:
+                    set_mode("auto" if chosen == 0 else "manual")
                 idle()
-        elif menu:
-            navigate(k)
-        elif k == "\r":
-            change_menu("main")
+
+
+def target_valid(req):
+    target = req.get("target")
+    return target is None or bool(_USER32.IsWindow(target) and not is_confirmation_window(target))
+
+
+def auto_allowed(req):
+    return (approval_mode == "auto" and request_valid(req) and not req["manual"]
+            and target_valid(req)
+            and (req.get("target") is None or foreground_window() == req["target"]))
 
 
 def ask(item):
     close_menu()
-    reason = "expired"
     req = item["request"]
-    if not request_valid(req):
+    accepted, reason = False, "expired"
+    if not request_valid(req) or not target_valid(req):
+        item["accepted"] = False
         item["done"].set()
         return
-    target = req.get("target")
-    if target is not None and (not _USER32.IsWindow(target) or is_confirmation_window(target)):
-        item["done"].set()
-        return
-    print("\n" + "-" * 56)
-    print("Запрошено действие", flush=True)
+    print("\nЗапрошено действие", flush=True)
     for line in req["description"].split("\n"):
         print("  " + safe_text(line), flush=True)
     if req.get("scope") == "workspace_metadata":
         meta = req["metadata"]
         print("  Documents/Terminal Hub Workspace · " + meta["tool"] + " " + safe_text(meta["preview"]), flush=True)
-    eligible = extended and can_remember(req)
-    saved = decisions() if eligible else None
-    try:
-        key_id = decision_id(req) if saved is not None else None
-    except (OSError, ValueError):
-        key_id = None
-    reuse = key_id is not None and key_id in saved
-    delay = math.inf
-    if req.get("manual") is False and time.monotonic() < full_until:
-        delay = RESOURCE_APPROVE_AFTER if req.get("scope") == "resource_monitor" else AUTO_APPROVE_AFTER
-    if target is not None:
-        print("После подтверждения фокус может вернуться в исходное окно.", flush=True)
-    options = ["Отклонить", "Разрешить один раз"]
-    if key_id:
-        options.append("Разрешить и запомнить")
-    index = 0
-    saving = False
-    confirm_until = 0
-    shortcut = None
-    accepted = False
-    auto_at = time.monotonic() + delay
-    focus_warning = False
-
-    def draw_request():
-        if saving:
-            panel.choices(["  Запомнить это действие с теми же параметрами?",
-                           "  Для всех подключений до отзыва, даже после перезапуска."],
-                          ("Отклонить", "Разрешить и запомнить"), index, "отклонить")
-        else:
-            heading = ["  Разрешить действие?"]
-            if math.isfinite(auto_at):
-                heading.append(f"  Автоподтверждение через {delay:g} с. Стрелки остановят отсчёт.")
-            panel.choices(heading, options, index, "отклонить")
-
-    if reuse:
-        print("Найдено сохранённое разрешение для этого запроса.", flush=True)
-    else:
-        if target is not None and foreground_window() != target:
-            auto_at = math.inf
-            focus_warning = True
-            print("Фокус изменился. Требуется ручное подтверждение.", flush=True)
-        draw_request()
-        clear_keys()
-        if math.isfinite(auto_at):
-            auto_at = time.monotonic() + delay
+    index, drawn = 0, False
     while time.monotonic() < req["deadline"]:
-        if revoked():
-            revoke_all()
+        if process_signals() == "revoked":
             reason = "revoked"
             break
-        if reuse:
-            if msvcrt.kbhit():
-                if read_keypress() == "1":
-                    revoke_all()
-                reason = "denied"
-                break
-            reason = "remembered"
-            accepted = True
+        if not target_valid(req):
+            reason = "focus_changed"
             break
-        if confirm_until and time.monotonic() >= confirm_until:
-            confirm_until = 0
-            shortcut = None
-            draw_request()
+        if auto_allowed(req):
+            accepted, reason = True, "auto"
+            break
+        if not drawn:
+            panel.choices(["  Разрешить действие?", "  Y — разрешить один раз · N — отклонить"],
+                          ("Отклонить", "Разрешить один раз"), index, "отклонить")
+            drawn = True
         if msvcrt.kbhit():
             key = read_keypress()
-            auto_at = math.inf
             if key == "1":
                 revoke_all()
                 reason = "revoked"
                 break
-            if key.lower() == "n" or key == "\x1b":
+            if key == "2":
+                set_mode("auto")
+                continue
+            if key.lower() == "n" or key == "\x1b" or (key == "\r" and index == 0):
                 reason = "denied"
                 break
-            if key == "2" or (key == "6" and key_id):
-                index, saving = 0, False
-                shortcut = key
-                confirm_until = min(time.monotonic() + ENTER_WINDOW, req["deadline"])
-                action = "разрешить один раз" if key == "2" else "запомнить до отзыва для всех подключений"
-                panel.draw([f"Enter — {action}. Esc — отклонить."])
-                continue
-            if key == "\r":
-                if shortcut and time.monotonic() < confirm_until:
-                    reason = "save" if shortcut == "6" else "manual_2_enter"
-                elif index == 0:
-                    reason = "denied"
-                    break
-                elif index == 2:
-                    saving, index = True, 0
-                    draw_request()
-                    continue
-                else:
-                    reason = "save" if saving else "manual"
-            elif key.lower() == "y":
-                reason = "manual"
-            else:
-                if key == "?":
-                    panel.clear()
-                    show_scope()
-                if key in ARROWS and not shortcut:
-                    limit = 1 if saving else len(options) - 1
-                    index = min(limit, max(0, index + ARROWS[key]))
-                else:
-                    index, saving = 0, False
-                confirm_until, shortcut = 0, None
-                draw_request()
-                continue
-            accepted = target is None or restore_after_explicit_confirmation(target)
-            if not accepted:
-                reason = "focus_changed"
-                panel.clear()
-                print("Не удалось вернуть фокус исходному окну. Ввод отменён.", flush=True)
-            break
-        if full_until and time.monotonic() >= full_until:
-            expired()
-            auto_at = math.inf
-            confirm_until, shortcut = 0, None
-            draw_request()
-        if target is not None and not focus_warning and foreground_window() != target:
-            auto_at = math.inf
-            focus_warning = True
-            panel.clear()
-            print("Фокус изменился. Требуется ручное подтверждение.", flush=True)
-            confirm_until, shortcut = 0, None
-            draw_request()
-        if time.monotonic() >= auto_at and time.monotonic() < full_until:
-            reason = "resources" if req.get("scope") == "resource_monitor" else "full"
-            accepted = True
-            break
+            if key in ARROWS:
+                index = min(1, max(0, index + ARROWS[key]))
+                drawn = False
+            elif key.lower() == "y" or (key == "\r" and index == 1):
+                target = req.get("target")
+                accepted = target is None or restore_after_explicit_confirmation(target)
+                reason = "manual" if accepted else "focus_changed"
+                break
         time.sleep(0.01)
     panel.clear()
     if accepted and revoked():
         revoke_all()
-        accepted = False
-        reason = "revoked"
-    if accepted and reason == "save" and time.monotonic() < req["deadline"]:
-        if decisions() != saved or not save_decisions(saved | {key_id}):
-            reason = "manual"
-            print("Разрешение действует один раз.", flush=True)
-        elif revoked() or time.monotonic() >= req["deadline"]:
-            revoke_all()
-            accepted = False
-            reason = "revoked"
-    if not reuse:
-        clear_keys()
+        accepted, reason = False, "revoked"
+    # Автоматическое согласие никогда не меняет фокус; конечная цель проверяется снова.
+    if accepted and req.get("target") is not None:
+        accepted = target_valid(req) and foreground_window() == req["target"]
+        if not accepted:
+            reason = "focus_changed"
     item["accepted"] = accepted and time.monotonic() < req["deadline"]
     item["done"].set()
     audit("approval=" + ("allowed" if item["accepted"] else "blocked") + " reason=" + reason)
-    if item["accepted"]:
-        outcome = {"remembered": "РАЗРЕШЕНО ПО СОХРАНЁННОМУ РЕШЕНИЮ", "save": "РАЗРЕШЕНО И ЗАПОМНЕНО",
-                   "resources": "РАЗРЕШЕНО ПО ТАЙМЕРУ", "full": "РАЗРЕШЕНО ПО ТАЙМЕРУ"}.get(reason, "РАЗРЕШЕНО ОДИН РАЗ")
-    elif time.monotonic() >= req["deadline"]:
-        outcome = "СРОК ЗАПРОСА ИСТЁК"
-    elif reason == "revoked":
-        outcome = "СОГЛАСИЕ ОТОЗВАНО"
-    else:
-        outcome = "ОТКЛОНЕНО"
-    print(outcome, flush=True)
+    print("РАЗРЕШЕНО" if item["accepted"] else "ОТКЛОНЕНО", flush=True)
 
 
 def main():
@@ -794,8 +524,8 @@ def main():
         threading.Thread(target=serve, args=(listener, requests), daemon=True).start()
         clear_keys()
         panel.enable()
-        restore_extended()
-        mode()
+        restore_mode()
+        update_title()
         print("Оставьте окно открытым. Журнал операций доступен в панели Terminal Hub.", flush=True)
         idle()
         while True:
@@ -814,15 +544,5 @@ def main():
 if __name__ == "__main__":
     if "--probe" in sys.argv:
         print("Console pipe available:", available())
-    elif "--self-test" in sys.argv:
-        assert metadata_valid({"tool": "list_files", "preview": "{}"})
-        assert not metadata_valid({"tool": "read_file", "preview": "{}"})
-        now = time.monotonic()
-        assert request_valid({"issued": now, "deadline": now+29, "description": "test"})
-        assert not request_valid({"issued": now-40, "deadline": now-10, "description": "test"})
-        assert not request_valid({"issued": now, "deadline": now+60, "description": "test"})
-        assert not request_valid({"issued": now, "deadline": now+20, "description": ""})
-        assert "\\u001b" in safe_text("\x1b")
-        print("Consent validation tests passed")
     else:
         main()

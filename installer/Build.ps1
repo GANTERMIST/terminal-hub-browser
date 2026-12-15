@@ -10,15 +10,13 @@ try {
   foreach($f in $rootFiles){Copy-Item -LiteralPath "$src\$f" -Destination "$stage\$f"}
   New-Item "$stage\docs" -ItemType Directory | Out-Null
   Copy-Item "$src\docs\TerminalHub.html" "$stage\docs\ARCHITECTURE.html"
-  $agentFiles = @('project.json','integrity.json','updates.mjs','monitor.mjs','transport.mjs','polling.mjs','jobs.mjs','windows-tools.mjs','Tray.ps1','actions.mjs','admin.mjs','background-agent.vbs','codex-consent.py','codex-workspace.mjs','configured-mcp.py','consent_terminal.py','usage_history.py','desktop.py','diagnostics.mjs','hub-agent.mjs','LICENSE','NOTICE','package-lock.json','package.json','powershell-job.py','runtime.mjs','server.mjs','smoke-test.mjs','start-agent.ps1','terminal-commands.mjs','verify-codex-workspace.mjs')
+  $agentFiles = @('project.json','integrity.json','updates.mjs','monitor.mjs','transport.mjs','polling.mjs','jobs.mjs','windows-tools.mjs','Tray.ps1','actions.mjs','admin.mjs','background-agent.vbs','codex-consent.py','codex-workspace.mjs','configured-mcp.py','consent_terminal.py','desktop.py','usage_history.py','diagnostics.mjs','hub-agent.mjs','LICENSE','NOTICE','package-lock.json','package.json','powershell-job.py','runtime.mjs','server.mjs','smoke-test.mjs','start-agent.ps1','terminal-commands.mjs','verify-codex-workspace.mjs')
   foreach($f in $agentFiles){Copy-Item -LiteralPath "$src\agent\$f" -Destination "$stage\agent\$f"}
   # Do not package the host's credentials, configuration, worker, node_modules, logs or workspace.
   $utf8 = New-Object Text.UTF8Encoding($false)
   [IO.File]::WriteAllText("$stage\agent\local-mcp.json",'{}',$utf8)
   $policy = Get-Content -LiteralPath "$src\permissions.json" -Raw -Encoding UTF8 | ConvertFrom-Json
   $policy.desktopAutoApproveMs = $null
-  $policy.PSObject.Properties.Remove('resourceMonitorAutoApproveMs')
-  $policy.PSObject.Properties.Remove('rememberMetadata')
   $policy.rememberWorkspace = $false
   $policy.localTools = [pscustomobject]@{}
   $policy.hubTools = @('list_devices')
@@ -39,7 +37,7 @@ try {
   $csc=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
   & $csc /nologo /target:winexe /platform:anycpu /optimize+ /codepage:65001 /r:System.dll /r:System.Core.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Security.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll "/resource:$zip,payload.zip" "/out:$out\TerminalHubSetup.exe" "$out\Setup.cs"
   if($LASTEXITCODE -ne 0){throw 'C# build failed'}
-  $test=Start-Process "$out\TerminalHubSetup.exe" -WindowStyle Hidden -ArgumentList '--self-test' -Wait -PassThru
+  $test=Start-Process "$out\TerminalHubSetup.exe" -ArgumentList '--self-test' -Wait -PassThru
   if($test.ExitCode -ne 0){throw "Payload test failed: $($test.ExitCode)"}
   Get-FileHash "$out\TerminalHubSetup.exe" -Algorithm SHA256 | Format-List
   Get-Item "$out\TerminalHubSetup.exe" | Select-Object Name,Length

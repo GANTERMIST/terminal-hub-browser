@@ -21,7 +21,7 @@ $state.Enabled=$false
 $toggle=Add-ItemAction 'Пауза' {
   if(Test-Path $pause){Remove-Item -LiteralPath $pause}else{New-Item $pause -ItemType File | Out-Null}
 }
-[void](Add-ItemAction 'Отозвать разрешения и выключить таймер' {New-Item "$base\revoke.flag" -Force -ItemType File | Out-Null})
+[void](Add-ItemAction 'Включить ручное подтверждение' {New-Item "$base\revoke.flag" -Force -ItemType File | Out-Null})
 [void](Add-ItemAction 'Открыть консоль подтверждений' {
   $w=New-Object -ComObject WScript.Shell
   if(!$w.AppActivate('Terminal Hub - local confirmations')){[Windows.Forms.MessageBox]::Show('Откройте консоль Terminal Hub. Нажмите Enter для меню. При запросе выберите ответ стрелками и нажмите Enter.') }

@@ -17,7 +17,17 @@ internal static class Program {
         if(args.Length==1 && args[0]=="--self-test") {
             using(var s=Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip"))
             using(var z=new ZipArchive(s,ZipArchiveMode.Read)) {
-                string[] required={"devices.txt","agent/project.json","agent/integrity.json","Hub.ps1","Install.ps1","Watchdog.ps1","background-watchdog.pyw","agent/hub-agent.mjs","permissions.json","permissions.diagnostics.json","agent/consent_terminal.py","agent/usage_history.py","agent/desktop.py","agent/windows-tools.mjs","agent/codex-workspace.mjs","GUIDE.md","Manage.ps1","agent/updates.mjs","agent/monitor.mjs","agent/transport.mjs","agent/polling.mjs","agent/jobs.mjs","agent/Tray.ps1","docs/ARCHITECTURE.html","dashboard.html"};
+                string[] required={
+                    "Hub.ps1","Install.ps1","Watchdog.ps1","background-watchdog.pyw","policy.mjs","devices.mjs","admin-tools.mjs","README.md",
+                    "settings-server.mjs","permissions.html","dashboard.html","open-settings.vbs","docs/ARCHITECTURE.html",
+                    "agent/project.json","agent/integrity.json","agent/updates.mjs","agent/monitor.mjs","agent/transport.mjs","agent/polling.mjs",
+                    "agent/jobs.mjs","agent/windows-tools.mjs","agent/Tray.ps1","agent/actions.mjs","agent/admin.mjs","agent/background-agent.vbs",
+                    "agent/codex-consent.py","agent/codex-workspace.mjs","agent/configured-mcp.py","agent/consent_terminal.py","agent/desktop.py",
+                    "agent/usage_history.py","agent/diagnostics.mjs","agent/hub-agent.mjs","agent/LICENSE","agent/NOTICE","agent/package-lock.json",
+                    "agent/package.json","agent/powershell-job.py","agent/runtime.mjs","agent/server.mjs","agent/smoke-test.mjs","agent/start-agent.ps1",
+                    "agent/terminal-commands.mjs","agent/verify-codex-workspace.mjs","agent/local-mcp.json","permissions.json","permissions.diagnostics.json",
+                    "devices.txt","Preflight.ps1","Manage.ps1","GUIDE.md"
+                };
                 foreach(var f in required) if(z.GetEntry(f)==null && z.GetEntry(f.Replace('/','\\'))==null) return 2;
                 return 0;
             }
@@ -69,7 +79,7 @@ internal static class Program {
             panel.Dock=DockStyle.Fill; panel.FlowDirection=FlowDirection.TopDown; panel.WrapContents=false; panel.AutoScroll=true; panel.Padding=new Padding(22);
             Controls.Add(panel);
             AddLabel("Terminal Hub",19,true);
-            AddLabel("Подключение к вашему зарегистрированному серверу. Локальные подтверждения обязательны.",10,false);
+            AddLabel("Подключение к вашему зарегистрированному серверу. Auto включается при запуске и работает до ручного отключения.",10,false);
             AddField("Адрес сервера HTTPS (workers.dev)",url);
             try {url.Text=File.ReadAllText(Path.Combine(State,"url.txt")).Trim();}catch{}
             device.DropDownStyle=ComboBoxStyle.DropDownList;using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip"))
@@ -86,10 +96,10 @@ internal static class Program {
             reuse.Text="Использовать ранее сохранённый ключ DPAPI";reuse.AutoSize=true;panel.Controls.Add(reuse);reuse.CheckedChanged+=(s,e)=>key.Enabled=!reuse.Checked;
             route.DropDownStyle=ComboBoxStyle.DropDownList;route.Items.AddRange(new object[]{"Унаследовать текущий прокси","Прямое HTTP-подключение","Явный HTTP-прокси"});route.SelectedIndex=0;AddField("Сеть (не изменяет маршрутизацию VPN)",route);
             AddField("Прокси, например http://127.0.0.1:10809",proxy);proxy.Enabled=false;route.SelectedIndexChanged+=(s,e)=>proxy.Enabled=route.SelectedIndex==2;
-            profile.DropDownStyle=ComboBoxStyle.DropDownList;profile.Items.AddRange(new object[]{"Только диагностика","Диагностика + рабочий стол с ручным подтверждением"});profile.SelectedIndex=0;AddField("Локальный профиль разрешений",profile);
+            profile.DropDownStyle=ComboBoxStyle.DropDownList;profile.Items.AddRange(new object[]{"Только диагностика","Диагностика + рабочий стол"});profile.SelectedIndex=0;AddField("Локальный профиль разрешений",profile);
             startup.Text="Запускать при входе в Windows";startup.AutoSize=true;startup.Checked=false;panel.Controls.Add(startup);
             logs.Text="Открыть окно журнала после установки";logs.AutoSize=true;panel.Controls.Add(logs);
-            AddLabel("Консоль Y/N остаётся обязательной. Ключ шифруется DPAPI; не передаётся через аргументы.",9,false);
+            AddLabel("Auto исполняет только разрешённые профилем действия без таймера. Режим можно отключить в консоли. Ключ шифруется DPAPI.",9,false);
             var row=new FlowLayoutPanel{Width=620,Height=44,FlowDirection=FlowDirection.LeftToRight};
             Button install=new Button{Text="Установить",Width=145,Height=35};install.Click+=(s,e)=>Install();
             Button manage=new Button{Text="Управление",Width=145,Height=35};manage.Click+=(s,e)=>Manage();
@@ -121,13 +131,13 @@ internal static class Program {
                 if(route.SelectedIndex==1)args+=" -Direct";
                 if(route.SelectedIndex==2)args+=" -ProxyUrl "+Quote(px);
                 args+=startup.Checked?" -AutoStart":" -NoAutoStart";
-                status.Text="Установка агента; ожидается проверка связи и консоли подтверждения.";Refresh();
+                status.Text="Установка агента; ожидается проверка связи и консоли управления.";Refresh();
                 int code=RunPS(Path.Combine(dir,"Install.ps1"),args);
                 if(code!=0)throw new InvalidOperationException("Установщик завершился с кодом "+code+". Предыдущая регистрация восстанавливается.");
                 installed=true;File.WriteAllText(Marker,dir,new UTF8Encoding(false));
                 status.Text="Установлено: "+dir;
                 if(logs.Checked)Process.Start(new ProcessStartInfo("notepad.exe",Quote(Path.Combine(State,"agent.log"))){UseShellExecute=true});
-                MessageBox.Show("Установка завершена. Проверьте консоль подтверждения и журнал. Управление доступно в мастере.");
+                MessageBox.Show("Установка завершена. Auto включён до ручного отключения в консоли. Проверьте связь и журнал. Управление доступно в мастере.");
             } catch(Exception ex) {
                 if(registered&&!installed){try{Restore(keyPath,oldKey);Restore(urlPath,oldUrl);}catch{MessageBox.Show("Не удалось восстановить файлы регистрации; обратитесь к администратору.");}}
                 status.Text=ex.Message;MessageBox.Show(ex.Message,"Ошибка");

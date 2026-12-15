@@ -9,11 +9,6 @@ _EVENT = re.compile(
     rb"(?:started " + _JOB + rb"|finished " + _JOB +
     rb" (?:ok|timeout|permission|missing|process|network|tool_error) elapsed_ms=\d+)\r?\n?"
 )
-_WORKSPACE = {
-    "call_local_mcp/codex/file_info",
-    "call_local_mcp/codex/list_files",
-    "call_local_mcp/codex/search_files",
-}
 # Только подписи для известных прежних подключений. Прав этот список не даёт.
 _LEGACY = {
     "call_local_mcp/browseros-neo/snapshot",
@@ -39,13 +34,7 @@ def _group(name, policy):
         return None
     elif name == "list_local_mcp":
         return "Без повторного согласия"
-    if (name in _WORKSPACE and policy.get("rememberMetadata") is True
-            and policy.get("rememberWorkspace") is False):
-        return "Можно запомнить в расширенном режиме только для встроенной папки Codex"
-    delay = policy.get("resourceMonitorAutoApproveMs")
-    if name == "resource_monitor" and type(delay) is int and 3000 <= delay <= 10000:
-        return "Можно запомнить в расширенном режиме для сводки CPU, GPU и памяти"
-    return "По обычным правилам профиля"
+    return "Разрешены профилем; подтверждение зависит от режима консоли"
 
 
 def show_history(base, policy):

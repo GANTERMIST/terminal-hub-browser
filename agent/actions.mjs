@@ -7,7 +7,7 @@ import { terminalTool, runTerminal } from "./terminal-commands.mjs";
 import { readFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { digest, restrictedEnvironment, textResult as message, verifyHash } from "./runtime.mjs";
+import { restrictedEnvironment, textResult as message, verifyHash } from "./runtime.mjs";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -51,7 +51,6 @@ function desktop(action, args, description) {
 
 async function desktopRequest(action, args, description) {
   const files = ["desktop.py", "consent_terminal.py", "usage_history.py", "windows-tools.mjs"];
-  if (action === "approve_metadata") files.push("codex-workspace.mjs");
   await Promise.all(files.map(name => verifyHash(new URL(name, import.meta.url), integrity[name])));
   const child = spawn("python.exe", [localHelper], { env: safeEnv, windowsHide: true, timeout: 35000 });
   let output = "";
@@ -87,51 +86,6 @@ async function using(transport, callback) {
   } finally {
     await client.close();
   }
-}
-
-async function approveWorkspace(tool, preview) {
-  const script = await readFile(new URL("./codex-consent.py", import.meta.url));
-  if (digest(script) !== integrity["codex-consent.py"])
-    throw Error("Изменился модуль подтверждения рабочей папки.");
-  const workspaceModule = await readFile(new URL("./codex-workspace.mjs", import.meta.url));
-  const implementation = digest(workspaceModule);
-  const child = spawn("python.exe", ["-I", "-S", "-c", script.toString("utf8")], {
-    env: safeEnv,
-    windowsHide: true,
-    timeout: 33000,
-    stdio: ["pipe", "ignore", "ignore"],
-  });
-  await new Promise((resolve, reject) => {
-    child.once("error", reject);
-    child.stdin.once("error", reject);
-    child.once("close", (code) =>
-      code === 0 ? resolve() : reject(Error("Действие не подтверждено на выбранном ноутбуке."))
-    );
-    child.stdin.end(JSON.stringify({ tool, preview, implementation, rememberWorkspace: policy.rememberWorkspace === true, allowed: policy.localTools.codex }));
-  });
-}
-
-// Дополнительное согласие доступно только для имён и свойств во встроенной рабочей папке.
-export function metadataRequest(profile, config, { source, tool, args }) {
-  if (source !== "codex" || config.builtin !== "codex-workspace") return null;
-  if (["command", "args", "url"].some(key => key in config))
-    throw Error("Нельзя совмещать встроенную рабочую папку и внешний MCP.");
-  if (profile.rememberMetadata !== true || profile.rememberWorkspace !== false || config.manual === true ||
-      !args || Object.getPrototypeOf(args) !== Object.prototype) return null;
-  const keys = Reflect.ownKeys(args);
-  if (tool === "search_files") {
-    if (keys.length !== 1 || keys[0] !== "query" || typeof args.query !== "string" ||
-        !args.query.trim() || args.query.length > 128 || /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(args.query)) return null;
-  } else if (tool === "file_info" || tool === "list_files") {
-    if (keys.length !== 0 || tool === "file_info") {
-      if (keys.length !== 1 || keys[0] !== "path" || typeof args.path !== "string" || args.path.length > 240) return null;
-      // Проверки ссылок, типа файла и корневой папки остаются в codex-workspace.mjs.
-      if (args.path !== "." && !args.path.split(/[\\/]/).every(part =>
-        /^[\p{L}\p{N}_-][\p{L}\p{N}_. -]{0,100}$/u.test(part) && !/[. ]$/.test(part) &&
-        !/^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(part))) return null;
-    }
-  } else return null;
-  return ["approve_metadata", { tool, preview: JSON.stringify(args) }, "Метаданные рабочей папки Codex"];
 }
 
 function localSource(config) {
@@ -205,7 +159,7 @@ export function attach(server) {
       }
     );
   }
-  attachWindows(tool,desktop,safeEnv,policy.resourceMonitorAutoApproveMs);
+  attachWindows(tool,desktop,safeEnv);
   const admin = adminHandlers({
     approve: (description) => desktop("approve_manual", {}, description),
     env: safeEnv,
@@ -380,14 +334,12 @@ export function attach(server) {
         const result = await runTerminal(a.args, admin.powershell_run, a.timeout_ms);
         return { ...message(JSON.stringify(result)), isError: result.exitCode !== 0 };
       }
-      const metadata = metadataRequest(policy, config, a);
-      if (metadata) {
-        await desktop(...metadata);
-        // Во время диалога файл мог измениться. Повторяем проверку перед запуском.
-        await verifyHash(new URL("codex-workspace.mjs", import.meta.url), integrity["codex-workspace.mjs"]);
-      } else if (a.source === "codex" && config.builtin === "codex-workspace" && config.manual !== true)
-        await approveWorkspace(a.tool, preview);
-      else await desktop(config.manual === true ? "approve_manual" : "approve", {}, description);
+      const workspace = config.builtin === "codex-workspace";
+      if (workspace && ["command", "args", "url"].some(key => key in config))
+        throw Error("Нельзя совмещать встроенную рабочую папку и внешний MCP.");
+      await desktop(workspace || config.manual === true ? "approve_manual" : "approve", {}, description);
+      if (workspace)
+        await verifyHash(new URL("./codex-workspace.mjs", import.meta.url), integrity["codex-workspace.mjs"]);
       return using(localSource(config), async (client) => {
         const managed = a.source === "browseros" && !a.args.session;
         const args = managed && browserSession ? { ...a.args, session: browserSession } : a.args;
