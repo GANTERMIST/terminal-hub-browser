@@ -1,6 +1,6 @@
 import policy from "./permissions.json" with { type: "json" };
 export { policy };
-// Exact command-text filter; local manual approval remains the security boundary.
+// Exact command-text filter; the local approval mode is applied by the agent.
 export function terminalCommandAllowed(command, blocked = policy.blockedCommands) {
   if (typeof command !== "string" || !command.trim() || command.length > 4000 || command.includes("\0") || !Array.isArray(blocked) || blocked.some(x => typeof x !== "string" || !x.trim())) return false;
   const normalized = command.trim().toLowerCase();

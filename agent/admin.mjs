@@ -104,10 +104,10 @@ export function adminHandlers({ approve, env }) {
   }
 
   const handlers = {
-    async powershell_run({ script, cwd, timeout_ms = DEFAULT_TIMEOUT }, progress) {
+    async powershell_run({ script, cwd, timeout_ms = DEFAULT_TIMEOUT }, progress, confirm = approve) {
       if (!terminalCommandAllowed(script)) throw Error("Команда запрещена или недопустима.");
       const working = await directory(cwd ?? env.USERPROFILE);
-      await approve("Выполнить Windows PowerShell в " + working + "\nЛимит " + timeout_ms + " мс\n" + script);
+      await confirm("Выполнить Windows PowerShell в " + working + "\nЛимит " + timeout_ms + " мс\n" + script);
       if (await directory(working) !== working) throw Error("Рабочий каталог изменился.");
       const encoded = Buffer.from("$OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false);\r\n" + script, "utf16le").toString("base64");
       const pending = run("python.exe", ["-I", supervisor, String(timeout_ms), encoded, progress ? "preview" : "final"], {

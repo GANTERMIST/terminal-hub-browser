@@ -160,6 +160,7 @@ export function attach(server) {
     );
   }
   attachWindows(tool,desktop,safeEnv);
+  const approveLocal = (description) => desktop("approve", {}, description);
   const admin = adminHandlers({
     approve: (description) => desktop("approve_manual", {}, description),
     env: safeEnv,
@@ -275,7 +276,7 @@ export function attach(server) {
           if (config.command || typeof config.url === "string") {
             return [name, {
               tools: config.tools,
-              confirmation: config.manual === true ? "manual" : "local",
+              confirmation: "local",
               status: "Внешний MCP не подключается при обнаружении; вызов выполняется только через call_local_mcp после локального подтверждения.",
             }];
           }
@@ -331,13 +332,13 @@ export function attach(server) {
       if (preview.length > 2000) throw Error("Слишком длинные параметры для локальной проверки.");
       const description = sourceDescription(a.source, config) + "\n" + a.tool + "\n" + preview;
       if (config.builtin === "terminal" && a.tool === "run_command") {
-        const result = await runTerminal(a.args, admin.powershell_run, a.timeout_ms);
+        const result = await runTerminal(a.args, args => admin.powershell_run(args, undefined, approveLocal), a.timeout_ms);
         return { ...message(JSON.stringify(result)), isError: result.exitCode !== 0 };
       }
       const workspace = config.builtin === "codex-workspace";
       if (workspace && ["command", "args", "url"].some(key => key in config))
         throw Error("Нельзя совмещать встроенную рабочую папку и внешний MCP.");
-      await desktop(workspace || config.manual === true ? "approve_manual" : "approve", {}, description);
+      await approveLocal(description);
       if (workspace)
         await verifyHash(new URL("./codex-workspace.mjs", import.meta.url), integrity["codex-workspace.mjs"]);
       return using(localSource(config), async (client) => {

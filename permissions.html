@@ -96,7 +96,7 @@ function render(){
  if(section==="actions"){
   list("actions","Действия агента",true);
   const box=panel("Локальное подтверждение");
-  box.append(el("p","В консоли Terminal Hub нажмите 2 для автоподтверждения или 1 для ручного режима. Выбранный режим сохраняется после перезапуска. Действия с обязательным ручным согласием требуют подтверждения в любом режиме."));
+  box.append(el("p","В консоли Terminal Hub нажмите 2 для автоподтверждения или 1 для ручного режима. Выбранный режим сохраняется после перезапуска. В режиме Auto все вызовы разрешённых MCP подтверждаются автоматически."));
  }
  if(section==="localTools"){for(const src of Object.keys(model.localTools))list("localTools",src,true,src);list("blockedCommands","Запрещённые команды PowerShell (точное совпадение)",true);const b=panel("Новый источник MCP"),form=el("form","","add"),input=el("input","","field");input.placeholder="Имя настроенного источника";input.setAttribute("aria-label",input.placeholder);form.append(input,el("button","Добавить источник","btn"));form.onsubmit=e=>{e.preventDefault();const k=input.value.trim();if(!k||Object.hasOwn(model.localTools,k))return;Object.defineProperty(model.localTools,k,{value:[],enumerable:true,writable:true,configurable:true});render();update()};b.append(form)}
  if(section==="files"){const box=panel("Рабочая папка");number(box,"Предел чтения текста, байты","maxTextBytes");number(box,"Предел чтения изображений, байты","maxImageBytes");list("textFileExtensions","Расширения для записи и патчей",true)}
