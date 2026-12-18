@@ -1,6 +1,8 @@
+// Демо: Вспомогательное чтение конфигурации для окружения Worker.
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
+// Демо: Читает конфигурацию с комментариями, не трогая текст внутри кавычек.
 export function parseConfig(text) {
     // Keep quoted strings intact when stripping JSONC comments and trailing commas.
     const stringOrComment=/"(?:\\.|[^"\\])*"|\/\/[^\r\n]*|\/\*[\s\S]*?\*\//g;

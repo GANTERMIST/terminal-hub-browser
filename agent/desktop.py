@@ -1,3 +1,4 @@
+# Демо: Передаёт действия ввода в Windows: готовит события клавиатуры и мыши и работает с выбранным окном.
 """Локальное подтверждение и действия на основном экране Windows."""
 import base64
 import ctypes
@@ -48,16 +49,19 @@ EXTENDED_KEYS = {0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28,
                  0x2C, 0x2D, 0x2E, 0x5B, 0x5C, 0x5D, 0x6F, 0x90, 0xA3, 0xA5}
 
 
+# Демо: На вход получает «hwnd». Внутри обращается к «DWORD», «GetWindowThreadProcessId», «byref». Возвращает ответ месту вызова.
 def identity(hwnd):
     pid = wintypes.DWORD()
     thread = USER32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
     return hwnd, pid.value, thread
 
 
+# Демо: На вход получает «vk», «scan», «flags». Внутри обращается к «Input», «InputData», «KeyboardInput». Возвращает ответ месту вызова.
 def input_event(vk, scan=0, flags=0):
     return Input(1, InputData(keyboard=KeyboardInput(vk, scan, flags, 0, 0)))
 
 
+# Демо: На вход получает «target», «events». Внутри обращается к «SendInput», «ValueError», «identity».
 def send_keyboard(target, events):
     if identity(foreground_window()) != target:
         raise ValueError("Активное окно изменилось. Повторите команду для нужного окна.")
@@ -78,6 +82,7 @@ def send_keyboard(target, events):
     raise ValueError("Windows отклонила клавиатурный ввод. Проверьте уровень прав окна.")
 
 
+# Демо: На вход получает «keys». Внутри обращается к «any», «ValueError», «ord». Возвращает ответ месту вызова.
 def key_events(keys):
     from pyautogui._pyautogui_win import keyboardMapping
 
@@ -89,6 +94,7 @@ def key_events(keys):
             + [input_event(code, flags=flags | KEY_UP) for code, flags in reversed(down)])
 
 
+# Демо: На вход получает «text». Внутри обращается к «from_bytes», «extend», «replace». Возвращает ответ месту вызова.
 def text_events(text):
     events = []
     raw = text.replace("\r\n", "\n").replace("\r", "\n").encode("utf-16-le")
@@ -101,6 +107,7 @@ def text_events(text):
     return events
 
 
+# Демо: На вход получает «request». Внутри обращается к «SetProcessDPIAware», «foreground_window», «sleep». Возвращает ответ месту вызова.
 def main(request):
     user32 = ctypes.windll.user32
     # Используем реальные координаты экрана при включённом масштабировании Windows.

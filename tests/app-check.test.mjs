@@ -1,3 +1,4 @@
+// Демо: Проверяет запрос проверки установленного приложения: допустимое имя, состав проверки и отправку одного задания.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { appCheckArgs } from "../worker/app-check.mjs";
@@ -7,6 +8,7 @@ import { policy } from "../policy.mjs";
 
 const request = { device: "ar", name: "Obsidian" };
 
+// Демо: Проверка поведения «app_check принимает имя приложения и исключает произвольные команды и пути». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test("app_check принимает имя приложения и исключает произвольные команды и пути", () => {
   const { inputSchema } = tools.find(tool => tool.name === "app_check");
   assert.deepEqual(Object.keys(inputSchema.properties).sort(), ["device", "name"]);
@@ -28,6 +30,7 @@ test("app_check принимает имя приложения и исключа
   }
 });
 
+// Демо: Проверка поведения «app_check формирует одну проверку процесса, типовых каталогов и подписи без запуска или чтения настроек». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test("app_check формирует одну проверку процесса, типовых каталогов и подписи без запуска или чтения настроек", () => {
   const args = appCheckArgs({ name: request.name });
   assert.deepEqual(Object.keys(args).sort(), ["script", "timeout_ms"]);
@@ -39,15 +42,19 @@ test("app_check формирует одну проверку процесса, �
   assert.doesNotMatch(args.script, /\$env:APPDATA\b|\\Documents\\|\\Desktop\\|-Recurse\b/i);
 });
 
+// Демо: Проверка поведения «app_check ставит одно задание PowerShell и учитывает запреты до постановки в очередь». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test("app_check ставит одно задание PowerShell и учитывает запреты до постановки в очередь", async t => {
   const previous = { actions: policy.actions, blockedCommands: policy.blockedCommands };
+  // Демо: Этот обработчик вызывается при событии, которое регистрируем здесь. Для работы обращается к «Object.assign». Ответ передаётся туда, откуда вызвали функцию.
   t.after(() => Object.assign(policy, previous));
   policy.actions = ["powershell_run"];
   policy.blockedCommands = [];
   const calls = [];
   const denied = { isError: true, content: [{ type: "text", text: "Отказано" }] };
   const hub = {
+    // Демо: На вход получает «args». Ответ передаётся туда, откуда вызвали функцию.
     async queue(...args) { calls.push(args); return "test-id"; },
+    // Демо: На вход получает «id». Для работы обращается к «assert.equal». Ответ передаётся туда, откуда вызвали функцию.
     async waitResult(id) { assert.equal(id, "test-id"); return denied; },
   };
   const env = { HUB: { idFromName: name => name, get: () => hub } };

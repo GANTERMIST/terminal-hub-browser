@@ -1,3 +1,4 @@
+// Демо: Проверяет параметры инструментов и результаты работы с терминалом, файлами и процессами.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
@@ -9,10 +10,12 @@ import { restrictedEnvironment } from "../agent/runtime.mjs";
 import { CHUNK_BYTES, FILE_LIMIT } from "../admin-tools.mjs";
 import { tools, validate } from "../worker/tool-catalog.mjs";
 
+// Демо: На вход получает «data». Для работы обращается к «digest», «update», «createHash». Ответ передаётся туда, откуда вызвали функцию.
 const sha256 = (data) => createHash("sha256").update(data).digest("hex");
 const env = restrictedEnvironment();
 const approve = async () => {};
 
+// Демо: Проверка поведения «MCP advertises and validates timeouts, file chunks and key aliases». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test("MCP advertises and validates timeouts, file chunks and key aliases", () => {
   const block = randomBytes(CHUNK_BYTES).toString("base64");
   const args = { transfer_id: randomUUID(), offset: 0, data_base64: block };
@@ -29,6 +32,7 @@ test("MCP advertises and validates timeouts, file chunks and key aliases", () =>
   assert(tools.find(({ name }) => name === "job_submit").inputSchema.properties.tool.enum.includes("file_write_chunk"));
 });
 
+// Демо: Проверка поведения «Windows file transfer publishes only verified new files and handles a repeated chunk». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test("Windows file transfer publishes only verified new files and handles a repeated chunk", async () => {
   const folder = await mkdtemp(join(tmpdir(), "terminal-hub-test-"));
   const path = join(folder, "файл.bin");
@@ -87,6 +91,7 @@ test("Windows file transfer publishes only verified new files and handles a repe
   }
 });
 
+// Демо: Проверка поведения «file transfer sessions resume by ID and re-approve each reopened endpoint». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test("file transfer sessions resume by ID and re-approve each reopened endpoint", async () => {
   const folder = await mkdtemp(join(tmpdir(), "terminal-hub-resume-"));
   const sourcePath = join(folder, "source.bin");
@@ -145,8 +150,10 @@ test("file transfer sessions resume by ID and re-approve each reopened endpoint"
   }
 });
 
+// Демо: Проверяем, что русский текст не портится, код ошибки сохраняется, а слишком долгая команда заканчивается по тайм-ауту.
 test("PowerShell returns Unicode, exit codes and a bounded execution timeout", async () => {
   const hub = adminHandlers({ env, approve });
+  // Демо: На вход получает «response». Ответ передаётся туда, откуда вызвали функцию.
   const result = (response) => JSON.parse(response.content[0].text);
   const success = await hub.powershell_run({ script: "Write-Output 'Привет'; exit 3" });
   assert.equal(success.isError, true);
@@ -157,6 +164,7 @@ test("PowerShell returns Unicode, exit codes and a bounded execution timeout", a
   assert.equal(result(timeout).timed_out, true);
 });
 
+// Демо: Проверка поведения «process_stop only terminates a process started by this session». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test("process_stop only terminates a process started by this session", async () => {
   const hub = adminHandlers({ env, approve });
   await assert.rejects(hub.process_stop({ process_id: randomUUID() }), /не запускался/);

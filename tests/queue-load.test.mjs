@@ -1,3 +1,4 @@
+// Демо: Проверяет выдачу заданий при нагрузке и ограниченном числе одновременно доступных мест.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { setup, TerminalHub } from './queue-fixture.mjs';
@@ -6,10 +7,13 @@ import project from '../agent/project.json' with { type: 'json' };
 
 const result = { content: [{ type: 'text', text: 'ok' }] };
 const session = crypto.randomUUID();
+// Демо: На вход получает «activeJobIds», «jobSession». Ответ передаётся туда, откуда вызвали функцию.
 const info = (activeJobIds = [], jobSession = session) => ({ capacity: 4, jobSession,
   activeJobIds, activeJobId: activeJobIds[0] ?? null });
+// Демо: На вход получает «hub», «device», «active». Для работы обращается к «hub.poll», «info». Ответ передаётся туда, откуда вызвали функцию.
 const poll = (hub, device, active = []) => hub.poll(device, active.length > 0, 1, info(active));
 
+// Демо: Проверка поведения «idle polls and fresh status use one statement and failed claims roll back». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test('idle polls and fresh status use one statement and failed claims roll back', async context => {
   context.mock.timers.enable({ apis:['Date'], now:Date.now() });
   const { h: hub, counts, db } = setup();
@@ -30,6 +34,7 @@ test('idle polls and fresh status use one statement and failed claims roll back'
   assert.equal(db.prepare('SELECT snapshot FROM claim_sessions WHERE device=?').get('ar').snapshot, null);
 });
 
+// Демо: Проверка поведения «all waiters settle on finish and cancellation, including late subscribers». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test('all waiters settle on finish and cancellation, including late subscribers', async context => {
   context.mock.timers.enable({ apis: ['setTimeout'] });
   const { h: hub } = setup();
@@ -37,6 +42,7 @@ test('all waiters settle on finish and cancellation, including late subscribers'
   for (const cancel of [true, false]) {
     const id = await hub.queue('ar', 'git_version', {});
     const received = [];
+    // Демо: Этот блок работы вызывается отдельно, без входных параметров. Для работы обращается к «hub.waitResult». Ответ передаётся туда, откуда вызвали функцию.
     const subscribe = () => hub.waitResult(id).then(value => received.push(value));
     const waiting = [subscribe(), subscribe()];
     if (cancel) {
@@ -56,6 +62,7 @@ test('all waiters settle on finish and cancellation, including late subscribers'
   }
 });
 
+// Демо: Проверка поведения «each waiter keeps its own deadline and timeout never cancels a claim». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test('each waiter keeps its own deadline and timeout never cancels a claim', async context => {
   context.mock.timers.enable({ apis: ['setTimeout'] });
   const { h: hub } = setup();
@@ -74,6 +81,7 @@ test('each waiter keeps its own deadline and timeout never cancels a claim', asy
   assert.equal(hub.waiters.size, 0);
 });
 
+// Демо: Проверка поведения «unclaimed work releases waiters at queue TTL, claimed work keeps its original deadline». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test('unclaimed work releases waiters at queue TTL, claimed work keeps its original deadline', async context => {
   context.mock.timers.enable({ apis:['Date','setTimeout'], now:Date.now() });
   const { h: hub } = setup();
@@ -94,6 +102,7 @@ test('unclaimed work releases waiters at queue TTL, claimed work keeps its origi
   assert.equal(hub.status(claimed).state, 'claimed');
 });
 
+// Демо: Проверка поведения «TTL boundary hides pending jobs and expires before cancellation». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test('TTL boundary hides pending jobs and expires before cancellation', async context => {
   context.mock.timers.enable({ apis: ['Date'], now: Date.now() });
   const { h: hub, db } = setup();
@@ -108,6 +117,7 @@ test('TTL boundary hides pending jobs and expires before cancellation', async co
   assert.equal(await poll(hub, 'ar'), null);
 });
 
+// Демо: Проверка поведения «lost claim needs two consistent idle reports across eviction, never replays». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test('lost claim needs two consistent idle reports across eviction, never replays', async context => {
   context.mock.timers.enable({ apis: ['Date'], now: Date.now() });
   const { h: hub, storage } = setup();
@@ -128,6 +138,7 @@ test('lost claim needs two consistent idle reports across eviction, never replay
   assert.deepEqual(cold.result(id), result);
 });
 
+// Демо: Проверка поведения «two devices sustain 100 four-job waves without overlap or duplicate claims». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test('two devices sustain 100 four-job waves without overlap or duplicate claims', async () => {
   const { h: hub, db } = setup();
   const ids = new Set();
@@ -155,6 +166,7 @@ test('two devices sustain 100 four-job waves without overlap or duplicate claims
   db.close();
 });
 
+// Демо: Проверка поведения «preview16 negotiates twenty slots while legacy agents remain limited to four». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test('preview16 negotiates twenty slots while legacy agents remain limited to four', async () => {
   assert.equal(project.maxParallelJobs, 20);
   const { h: hub, db } = setup();
@@ -162,6 +174,7 @@ test('preview16 negotiates twenty slots while legacy agents remain limited to fo
   let pollSequence = 0;
   let agentCapacity = 4;
   const active = [];
+  // Демо: Этот блок работы вызывается отдельно, без входных параметров. Для работы обращается к «hub.poll». Ответ передаётся туда, откуда вызвали функцию.
   const report = () => hub.poll('ar', active.length > 0, 1, {
     capacity: agentCapacity,
     maxCapacity: project.maxParallelJobs,
@@ -189,6 +202,7 @@ test('preview16 negotiates twenty slots while legacy agents remain limited to fo
   for (const id of active) assert.equal(await hub.finish('ar', id, result), true);
 
   const legacySession = crypto.randomUUID();
+  // Демо: На вход получает «activeJobIds». Для работы обращается к «hub.poll». Ответ передаётся туда, откуда вызвали функцию.
   const legacy = (activeJobIds = []) => hub.poll('ar', activeJobIds.length > 0, 1, {
     capacity: 4,
     jobSession: legacySession,
@@ -210,6 +224,7 @@ test('preview16 negotiates twenty slots while legacy agents remain limited to fo
   db.close();
 });
 
+// Демо: Проверка поведения «capacity upgrade requires an explicit modern grant and invalid reports fail closed». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test('capacity upgrade requires an explicit modern grant and invalid reports fail closed', async () => {
   assert.equal(acceptCapacityGrant({ parallel: true }, 4), 4);
   assert.equal(acceptCapacityGrant({ capacity: 20 }, 4), 4);
@@ -229,6 +244,7 @@ test('capacity upgrade requires an explicit modern grant and invalid reports fai
   db.close();
 });
 
+// Демо: Проверка поведения «exclusive lanes, duplicate IDs, unknown active work and stale agents fail closed». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test('exclusive lanes, duplicate IDs, unknown active work and stale agents fail closed', async () => {
   const { h: hub } = setup();
   await poll(hub, 'ar');
@@ -243,6 +259,7 @@ test('exclusive lanes, duplicate IDs, unknown active work and stale agents fail 
   assert.equal((await poll(hub, 'ar', [first])).id, second);
 });
 
+// Демо: Проверка поведения «older poll formats keep their response shape and cannot opt into extra capacity». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test('older poll formats keep their response shape and cannot opt into extra capacity', async () => {
   const { h: hub } = setup();
   await hub.poll('ar', false);
@@ -255,6 +272,7 @@ test('older poll formats keep their response shape and cannot opt into extra cap
   assert.deepEqual(await poll(hub, 'ar'), { id:next, tool:'git_version', args:{}, parallel:true });
 });
 
+// Демо: Проверка поведения «pause survives eviction, malformed reports and failed resume, with explicit device-local resume». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test('pause survives eviction, malformed reports and failed resume, with explicit device-local resume', async () => {
   const { h:hub, db, storage } = setup();
   await hub.poll('ar', false, 1, { paused:true });
@@ -276,8 +294,10 @@ test('pause survives eviction, malformed reports and failed resume, with explici
   db.close();
 });
 
+// Демо: Проверка поведения «stale polls cannot resume a paused device or claim newly queued work». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test('stale polls cannot resume a paused device or claim newly queued work', async () => {
   const { h:hub, storage, db } = setup();
+  // Демо: На вход получает «server», «pollSequence», «paused», «extra». Для работы обращается к «server.poll», «info». Ответ передаётся туда, откуда вызвали функцию.
   const send = (server,pollSequence,paused,extra={}) => server.poll('ar',false,1,{...info(),pollSequence,paused,...extra});
   await send(hub,1,false);
   await send(hub,2,true);
@@ -296,6 +316,7 @@ test('stale polls cannot resume a paused device or claim newly queued work', asy
   db.close();
 });
 
+// Демо: Проверка поведения «concurrent duplicate polls claim once and foreign idle reports cannot release a claim». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test('concurrent duplicate polls claim once and foreign idle reports cannot release a claim', async context => {
   context.mock.timers.enable({ apis:['Date'], now:Date.now() });
   const { h:hub, db, storage } = setup();
@@ -317,9 +338,11 @@ test('concurrent duplicate polls claim once and foreign idle reports cannot rele
   db.close();
 });
 
+// Демо: Проверка поведения «only fresh, consistent reports recover a lost parallel claim across eviction». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test('only fresh, consistent reports recover a lost parallel claim across eviction', async context => {
   context.mock.timers.enable({ apis:['Date','setTimeout'], now:Date.now() });
   const { h:hub, db, storage } = setup();
+  // Демо: На вход получает «server», «active», «pollSequence». Для работы обращается к «server.poll», «info». Ответ передаётся туда, откуда вызвали функцию.
   const send = (server, active, pollSequence) => server.poll('ar', !!active.length, 1, { ...info(active), pollSequence });
   await send(hub, [], 1);
   const [running, missing, next] = await Promise.all(Array.from({length:3}, () => hub.queue('ar','git_version',{})));
@@ -344,10 +367,12 @@ test('only fresh, consistent reports recover a lost parallel claim across evicti
   db.close();
 });
 
+// Демо: Проверка поведения «interrupted evidence cannot release a claim, and failed recovery rolls back». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test('interrupted evidence cannot release a claim, and failed recovery rolls back', async context => {
   context.mock.timers.enable({ apis:['Date'], now:Date.now() });
   const { h:hub, db } = setup();
   let sequence = 0;
+  // Демо: На вход получает «active», «extra». Для работы обращается к «hub.poll», «info». Ответ передаётся туда, откуда вызвали функцию.
   const send = (active, extra = {}) => hub.poll('ar', !!active.length, 1,
     { ...info(active), pollSequence:++sequence, paused:false, ...extra });
   await send([]);
@@ -375,6 +400,7 @@ test('interrupted evidence cannot release a claim, and failed recovery rolls bac
   db.close();
 });
 
+// Демо: Проверка поведения «legacy partial activity interrupts idle recovery across eviction». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test('legacy partial activity interrupts idle recovery across eviction', async context => {
   context.mock.timers.enable({apis:['Date'],now:Date.now()});
   const { h:hub, storage, db } = setup();
@@ -396,6 +422,7 @@ test('legacy partial activity interrupts idle recovery across eviction', async c
   db.close();
 });
 
+// Демо: Проверка поведения «cleanup on another device releases expired ownership without granting stale work». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test('cleanup on another device releases expired ownership without granting stale work', async context => {
   context.mock.timers.enable({apis:['Date'],now:Date.now()});
   const { h:hub, db } = setup();
@@ -413,6 +440,7 @@ test('cleanup on another device releases expired ownership without granting stal
   db.close();
 });
 
+// Демо: Проверка поведения «chunk result TTL applies independently to every cold result reader». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test('chunk result TTL applies independently to every cold result reader', async context => {
   context.mock.timers.enable({ apis:['Date'], now:Date.now() });
   for (const reader of ['status','result','waitResult','output']) {
@@ -432,11 +460,13 @@ test('chunk result TTL applies independently to every cold result reader', async
   }
 });
 
+// Демо: Проверка поведения «Согласование всех лимитов от 1 до 20 и отказ при некорректном запросе». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test("Согласование всех лимитов от 1 до 20 и отказ при некорректном запросе", async () => {
   const {h, db} = setup();
   for (let maximum = 1; maximum <= 20; maximum++) {
     const jobSession = crypto.randomUUID();
     const active = [];
+    // Демо: На вход получает «capacity». Для работы обращается к «h.poll», «info». Ответ передаётся туда, откуда вызвали функцию.
     const report = capacity => h.poll("ar", !!active.length, 1, {
       ...info([...active], jobSession), capacity, maxCapacity: maximum,
     });
@@ -464,6 +494,7 @@ test("Согласование всех лимитов от 1 до 20 и отк�
   db.close();
 });
 
+// Демо: Проверка поведения «Независимые сеансы и передачи различаются после перезапуска без хранения аргументов». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test("Независимые сеансы и передачи различаются после перезапуска без хранения аргументов", async () => {
   for (const [tool, field, args] of [
     ["interact_with_process","session_id",{input:"тестовый ввод"}],

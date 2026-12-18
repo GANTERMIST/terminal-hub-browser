@@ -1,3 +1,4 @@
+// Демо: Собирает документацию проекта в HTML для просмотра в браузере.
 // Build from tracked files at HEAD. Never bundle the local profile, logs or credentials.
 import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";

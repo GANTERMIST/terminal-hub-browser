@@ -1,3 +1,4 @@
+# Демо: Обновляет данные, которые используются при отображении расхода облачной квоты.
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
 $config = & node.exe ./read-config.mjs | ConvertFrom-Json
@@ -8,6 +9,8 @@ $rawCredential = & $wrangler auth token --json 2>$null
 $ErrorActionPreference = 'Stop'
 $credential = $rawCredential | Out-String | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0 -or !$credential.token) { throw 'Wrangler authentication failed' }
+# Демо: Этот отдельный пропуск нужен программе Wrangler, чтобы прочитать статистику из Cloudflare и записать замер.
+# Демо: Он не подходит для запуска команды на ноутбуке.
 $http = @{ Headers = @{Authorization = 'Bearer ' + $credential.token}; TimeoutSec = 30 }
 if ($env:HTTPS_PROXY) { $http.Proxy = $env:HTTPS_PROXY }
 $now = [datetime]::UtcNow

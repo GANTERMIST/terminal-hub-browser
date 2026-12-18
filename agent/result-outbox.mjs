@@ -1,3 +1,5 @@
+// Демо: Это временная папка ответов, которые уже готовы, но ещё не подтверждены сервером.
+// Демо: Например: команда вернула 42, Wi-Fi пропал, а после подключения ноутбук отправил сохранённое 42.
 import { randomUUID } from "node:crypto";
 import { link, lstat, mkdir, open, readdir, stat, unlink } from "node:fs/promises";
 import { spawn } from "node:child_process";
@@ -44,10 +46,12 @@ try {
 `;
 const encodedHelper = Buffer.from(helperScript, "utf16le").toString("base64");
 
+// Демо: На вход получает «code». Для работы обращается к «Object.assign», «Error». Ответ передаётся туда, откуда вызвали функцию.
 function codedError(code) {
   return Object.assign(new Error(code), { code });
 }
 
+// Демо: Этот блок работы вызывается отдельно, без входных параметров. Для работы обращается к «codedError». Ответ передаётся туда, откуда вызвали функцию.
 function powershellPath() {
   const root = process.env.SystemRoot ?? process.env.WINDIR;
   if (!root) throw codedError("DPAPI_HELPER_UNAVAILABLE");
@@ -56,10 +60,12 @@ function powershellPath() {
 
 // Один запрос в работе. По каналу передаются только код операции и base64.
 // После ошибки закрываем процесс, чтобы его запоздавший ответ не попал к следующему запросу.
+// Демо: Этот блок работы вызывается отдельно, без входных параметров. Ответ передаётся туда, откуда вызвали функцию.
 export function createDpapiProtector({
   spawnImpl = spawn, executable = powershellPath(), idleMs = 60_000, timeoutMs = HELPER_TIMEOUT_MS,
 } = {}) {
   let helper, idle, pending, tail = Promise.resolve();
+  // Демо: На вход получает «child», «reason». Для работы обращается к «clearTimeout», «codedError», «child.kill».
   function retire(child, reason = "DPAPI_HELPER_UNAVAILABLE") {
     if (!child || child !== helper) return;
     helper = undefined;
@@ -73,6 +79,7 @@ export function createDpapiProtector({
     try { child.kill(); } catch {}
   }
 
+  // Демо: На вход получает «child», «active». Для работы обращается к «handle.ref», «handle.unref».
   function keepAlive(child, active) {
     for (const handle of [child, child.stdin, child.stdout]) {
       if (active) handle.ref?.();
@@ -80,6 +87,7 @@ export function createDpapiProtector({
     }
   }
 
+  // Демо: Этот блок работы вызывается отдельно, без входных параметров. Для работы обращается к «spawnImpl», «restrictedEnvironment», «codedError». Ответ передаётся туда, откуда вызвали функцию.
   function start() {
     let child;
     try {
@@ -90,11 +98,17 @@ export function createDpapiProtector({
       throw codedError("DPAPI_HELPER_UNAVAILABLE");
     }
     helper = child;
+    // Демо: Этот блок работы вызывается отдельно, без входных параметров. Для работы обращается к «retire». Ответ передаётся туда, откуда вызвали функцию.
     const unavailable = () => retire(child);
+    // Демо: Этот обработчик запускается, когда приходит событие «ошибка».
     child.on("error", unavailable);
+    // Демо: Этот обработчик запускается, когда приходит событие «закрытие соединения или потока». Для работы обращается к «retire». Ответ передаётся туда, откуда вызвали функцию.
     child.once("close", () => retire(child, "DPAPI_OPERATION_FAILED"));
+    // Демо: Этот обработчик запускается, когда приходит событие «ошибка».
     child.stdin.on("error", unavailable);
+    // Демо: Этот обработчик запускается, когда приходит событие «ошибка».
     child.stdout.on("error", unavailable);
+    // Демо: Этот обработчик запускается, когда приходит событие «новый кусок данных». Для работы обращается к «retire», «chunk.indexOf», «Buffer.concat». Ответ передаётся туда, откуда вызвали функцию.
     child.stdout.on("data", chunk => {
       if (child !== helper) return;
       const request = pending;
@@ -119,6 +133,7 @@ export function createDpapiProtector({
     return child;
   }
 
+  // Демо: На вход получает «action», «bytes». Для работы обращается к «clearTimeout», «start», «keepAlive». Ответ передаётся туда, откуда вызвали функцию.
   async function exchange(action, bytes) {
     clearTimeout(idle);
     const child = helper ?? start();
@@ -132,6 +147,7 @@ export function createDpapiProtector({
     });
   }
 
+  // Демо: На вход получает «action», «bytes». Для работы обращается к «Buffer.isBuffer», «codedError». Ответ передаётся туда, откуда вызвали функцию.
   function protect(action, bytes) {
     if (!["protect", "unprotect"].includes(action) || !Buffer.isBuffer(bytes) || !bytes.length ||
         bytes.length > DEFAULT_LIMITS.maxRecordBytes + 4096)
@@ -140,10 +156,12 @@ export function createDpapiProtector({
     tail = operation.catch(() => {});
     return operation;
   }
+  // Демо: Этот блок работы вызывается отдельно, без входных параметров. Для работы обращается к «retire». Ответ передаётся туда, откуда вызвали функцию.
   protect.close = () => retire(helper);
   return protect;
 }
 
+// Демо: На вход получает «payload». Для работы обращается к «Array.isArray», «ID.test», «Number.isSafeInteger». Ответ передаётся туда, откуда вызвали функцию.
 function validatePayload(payload) {
   if (!payload || Array.isArray(payload) || typeof payload !== "object" ||
       Object.keys(payload).length !== 3 || !ID.test(payload.id ?? "") ||
@@ -153,12 +171,14 @@ function validatePayload(payload) {
   return payload.id.toLowerCase();
 }
 
+// Демо: Этот блок работы вызывается отдельно, без входных параметров. Для работы обращается к «codedError». Ответ передаётся туда, откуда вызвали функцию.
 function defaultDirectory() {
   const local = process.env.LOCALAPPDATA;
   if (!local) throw codedError("OUTBOX_UNAVAILABLE");
   return join(local, "TerminalHub", "result-outbox");
 }
 
+// Демо: Этот блок работы вызывается отдельно, без входных параметров. Для работы обращается к «Number.isSafeInteger», «codedError», «Object.freeze». Ответ передаётся туда, откуда вызвали функцию.
 export function createResultOutbox({
   directory = defaultDirectory(),
   protect = createDpapiProtector(),
@@ -176,19 +196,23 @@ export function createResultOutbox({
     throw codedError("OUTBOX_INVALID_LIMITS");
   let mutation = Promise.resolve();
 
+  // Демо: На вход получает «id». Для работы обращается к «id.toLowerCase». Ответ передаётся туда, откуда вызвали функцию.
   const finalPath = id => join(directory, id.toLowerCase() + ".dpapi");
+  // Демо: На вход получает «operation». Ответ передаётся туда, откуда вызвали функцию.
   const serialize = operation => {
     const result = mutation.then(operation, operation);
     mutation = result.catch(() => {});
     return result;
   };
 
+  // Демо: Этот блок работы вызывается отдельно, без входных параметров. Для работы обращается к «fs.mkdir», «fs.lstat», «info.isDirectory».
   async function ensureDirectory() {
     await fs.mkdir(directory, { recursive: true, mode: 0o700 });
     const info = await fs.lstat(directory);
     if (!info.isDirectory() || info.isSymbolicLink()) throw codedError("OUTBOX_UNSAFE_DIRECTORY");
   }
 
+  // Демо: На вход получает «id». Для работы обращается к «finalPath», «fs.lstat», «codedError». Ответ передаётся туда, откуда вызвали функцию.
   async function readInternal(id) {
     const path = finalPath(id);
     let info;
@@ -217,6 +241,7 @@ export function createResultOutbox({
     return payload;
   }
 
+  // Демо: Этот блок работы вызывается отдельно, без входных параметров. Для работы обращается к «now», «fs.readdir», «test».
   async function removeExpiredAndTemporary() {
     const nowMs = now();
     for (const name of await fs.readdir(directory)) {
@@ -229,6 +254,7 @@ export function createResultOutbox({
     }
   }
 
+  // Демо: Этот блок работы вызывается отдельно, без входных параметров. Для работы обращается к «fs.readdir», «test», «fs.lstat». Ответ передаётся туда, откуда вызвали функцию.
   async function recordsUsage() {
     let entries = 0, bytes = 0;
     for (const name of await fs.readdir(directory)) {
@@ -246,6 +272,7 @@ export function createResultOutbox({
     return { entries, bytes };
   }
 
+  // Демо: На вход получает «reservedEntries». Для работы обращается к «Number.isSafeInteger», «codedError», «ensureDirectory». Ответ передаётся туда, откуда вызвали функцию.
   async function capacityFor(reservedEntries = 0) {
     if (!Number.isSafeInteger(reservedEntries) || reservedEntries < 0)
       throw codedError("OUTBOX_INVALID_RESERVATION");
@@ -257,6 +284,7 @@ export function createResultOutbox({
       usage.bytes + reservationBytes <= limits.maxBytes;
   }
 
+  // Демо: Записывает файл целиком до того, как он появится под постоянным именем. Читающий процесс не столкнётся с недописанным ответом.
   async function writeAtomic(id, ciphertext) {
     const destination = finalPath(id);
     const temporary = join(directory, `${id}.${randomUUID()}.tmp`);
@@ -277,6 +305,8 @@ export function createResultOutbox({
     }
   }
 
+  // Демо: Кладём готовый ответ на диск перед обращением к серверу.
+  // Демо: Если ноутбук потеряет связь, не придётся снова выполнять команду лишь ради её результата.
   async function save(payload) {
     const id = validatePayload(payload);
     let serialized;
@@ -304,12 +334,14 @@ export function createResultOutbox({
     });
   }
 
+  // Демо: На вход получает «id». Для работы обращается к «ID.test», «codedError», «ensureDirectory». Ответ передаётся туда, откуда вызвали функцию.
   async function read(id) {
     if (typeof id !== "string" || !ID.test(id)) throw codedError("OUTBOX_INVALID_ID");
     await ensureDirectory();
     return readInternal(id.toLowerCase());
   }
 
+  // Демо: Собираем ранее сохранённые ответы для восстановления отправки.
   async function list() {
     return serialize(async () => {
       await ensureDirectory();
@@ -339,6 +371,7 @@ export function createResultOutbox({
     });
   }
 
+  // Демо: На вход получает «id». Для работы обращается к «ID.test», «codedError», «serialize». Ответ передаётся туда, откуда вызвали функцию.
   async function remove(id) {
     if (typeof id !== "string" || !ID.test(id)) throw codedError("OUTBOX_INVALID_ID");
     return serialize(async () => {
@@ -352,5 +385,6 @@ export function createResultOutbox({
   }
 
   return Object.freeze({ put: save, read, list, remove, capacityFor, directory,
+    // Демо: Этот блок работы вызывается отдельно, без входных параметров. Для работы обращается к «protect.close». Ответ передаётся туда, откуда вызвали функцию.
     close: () => protect.close?.(), limits: Object.freeze(limits) });
 }

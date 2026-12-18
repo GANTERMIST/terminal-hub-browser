@@ -1,4 +1,5 @@
-﻿[CmdletBinding()]
+﻿# Демо: Применяет выбранный профиль к установке и, если это запросили, публикует его для Worker. Это отдельная операция, не обычный вызов из чата.
+[CmdletBinding()]
 param([switch]$CheckOnly)
 $ErrorActionPreference = 'Stop'
 $env:PSModulePath = (Join-Path $PSHOME 'Modules') + ';' + $env:PSModulePath
@@ -8,6 +9,7 @@ $policyPath = Join-Path $PSScriptRoot 'permissions.json'
 $agentTask = 'Terminal Hub Agent'
 $consoleTask = 'Terminal Hub Confirmation Console'
 
+# Демо: На вход получает «Name», «Entry». Внутри обращается к «Get-ScheduledTask», «Join-Path».
 function Get-ProjectTask($Name, $Entry) {
     $task = Get-ScheduledTask -TaskName $Name -TaskPath '\'
     $action = @($task.Actions)
@@ -18,6 +20,7 @@ function Get-ProjectTask($Name, $Entry) {
     return $task
 }
 
+# Демо: На вход получает «Name», «Entry», «Filter». Внутри обращается к «Stop-ScheduledTask», «Get-ScheduledTask», «Start-Sleep».
 function Stop-ProjectTask($Name, $Entry, $Filter) {
     Stop-ScheduledTask -TaskName $Name -TaskPath '\'
     $deadline = [DateTime]::UtcNow.AddSeconds(15)
@@ -37,7 +40,9 @@ function Stop-ProjectTask($Name, $Entry, $Filter) {
     }
 }
 
+# Демо: На вход получает «p». Внутри обращается к «Assert-List».
 function Assert-Permissions($p) {
+    # Демо: На вход получает «v», «name».
     function Assert-List($v, $name) {
         if ($v -isnot [array]) { throw "Поле $name должно содержать список." }
         foreach ($item in $v) {
@@ -58,6 +63,7 @@ function Assert-Permissions($p) {
     }
 }
 
+# Демо: На вход получает «NodePath», «WranglerPath». Внутри обращается к «Push-Location», «ForEach-Object», «Pop-Location».
 function Publish-Worker($NodePath, $WranglerPath) {
     Push-Location -LiteralPath $workerDir
     try {

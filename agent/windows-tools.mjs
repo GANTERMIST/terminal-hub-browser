@@ -1,3 +1,4 @@
+// Демо: Служебные вызовы Windows для диагностики и действий на устройстве.
 import {execFile} from "node:child_process";
 import {promisify} from "node:util";
 import {join} from "node:path";
@@ -12,6 +13,7 @@ const specs={
   list_processes:["Список процессов",{},"Get-Process | Select-Object -First 500 Id,ProcessName,WorkingSet64"],
   resource_monitor:["Загрузка CPU, GPU и памяти",{},"$os=Get-CimInstance Win32_OperatingSystem; $gpu=Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine -ErrorAction SilentlyContinue; [pscustomobject]@{cpu=(Get-CimInstance Win32_Processor|Measure-Object LoadPercentage -Average).Average;gpuMaxEngine=($gpu|Measure-Object UtilizationPercentage -Maximum).Maximum;freeKiB=$os.FreePhysicalMemory;totalKiB=$os.TotalVisibleMemorySize}"]
 };
+// Демо: Подключает запросы о состоянии Windows и действия с окнами, процессами и буфером. Результат возвращается инструменту.
 export function attachWindows(tool,desktop,env){
   for(const [name,[description,schema,script]] of Object.entries(specs)){
     tool(name,description,schema,async args=>{

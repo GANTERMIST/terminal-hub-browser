@@ -1,6 +1,8 @@
+// Демо: Преобразует выбранный период или даты во временной диапазон и шаг графика.
 export const minute=60000, day=86400000, retention=30*day, offset=5*60;
 export const presets={hour:60,day:1440,week:10080,month:43200};
 const steps=[1,2,5,10,15,30,60,120,180,360,720,1440];
+// Демо: На вход получает «value». Для работы обращается к «Object.hasOwn», «toLowerCase», «Math.round». Ответ передаётся туда, откуда вызвали функцию.
 export function duration(value){
   if(Object.hasOwn(presets,value)) return presets[value];
   const m=String(value??"").trim().toLowerCase().match(/^(\d+(?:[.,]\d+)?)\s*(m|min|h|d|w|м|мин|ч|д|н)?$/u);
@@ -9,14 +11,18 @@ export function duration(value){
   const n=Math.round(Number(m[1].replace(",","."))*factor);
   return Number.isFinite(n)&&n>=1&&n<=43200?n:null;
 }
+// Демо: На вход получает «at». Для работы обращается к «toISOString», «Date». Ответ передаётся туда, откуда вызвали функцию.
 export function localInput(at){return new Date(at+offset*minute).toISOString().slice(0,16)}
+// Демо: На вход получает «value». Для работы обращается к «test», «Date.parse», «Number.isFinite». Ответ передаётся туда, откуда вызвали функцию.
 export function localDate(value){
   if(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value??""))return NaN;
   const n=Date.parse(value+":00+05:00");
   return Number.isFinite(n)&&localInput(n)===value?n:NaN;
 }
+// Демо: Подбираем шаг между точками по длине выбранного диапазона.
 export function range(params, now=Date.now()){
   const p=typeof params==="string"?{period:params}:params??{};
+  // Демо: На вход получает «k». Ответ передаётся туда, откуда вызвали функцию.
   const get=k=>typeof p.get==="function"?p.get(k):p[k];
   const requested=get("period");
   const minutes=duration(requested)??60;

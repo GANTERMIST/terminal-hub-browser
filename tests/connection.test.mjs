@@ -1,3 +1,4 @@
+// Демо: Подменяет сетевые ответы и проверяет, как агент различает ошибки и выбирает время следующей попытки.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
@@ -14,6 +15,7 @@ import project from "../agent/project.json" with { type: "json" };
 const { timing } = project;
 const timeout = "UND_ERR_CONNECT_TIMEOUT";
 
+// Демо: После первого сетевого сбоя проверяем быстрый повтор, а дальше ограниченную паузу, чтобы не перегружать сервер.
 test("После тайм-аута опрос ускоряется один раз, затем пауза ограничена", () => {
   assert.equal(nextDelay(timing, 0), timing.pollMs);
   assert.equal(nextDelay(timing, 1, timeout), 500);
@@ -22,6 +24,7 @@ test("После тайм-аута опрос ускоряется один ра
   assert.equal(nextDelay(timing, 30, timeout), timing.backoffMaxMs);
 });
 
+// Демо: Проверка поведения «Сетевые ошибки получают безопасную классификацию без текста исключения». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test("Сетевые ошибки получают безопасную классификацию без текста исключения", async () => {
   const errors = [
     [Object.assign(Error("private DNS detail"), { code:"EAI_AGAIN" }), "dns"],
@@ -52,16 +55,19 @@ test("Сетевые ошибки получают безопасную клас
     failure:{ phase:"dns", code:"ERR_DNS_TIMEOUT" } });
 });
 
+// Демо: Проверка поведения «Прямая HTTPS-диагностика обходит прокси, не отправляет токен и отменяет тело ответа». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test("Прямая HTTPS-диагностика обходит прокси, не отправляет токен и отменяет тело ответа", async () => {
   let options, cancelled = 0, requests = 0;
   const result = await directHttpsStatus("https://worker.example.test", {
     timeoutMs: 1200,
+    // Демо: На вход получает «url», «init». Для работы обращается к «assert.equal», «assert», «assert.notEqual». Ответ передаётся туда, откуда вызвали функцию.
     requestImpl(url, init) {
       options = init;
       assert.equal(url.href, "https://worker.example.test/");
       assert(init.agent instanceof https.Agent);
       assert.notEqual(init.agent, https.globalAgent);
       return Object.assign(new EventEmitter(), {
+        // Демо: Этот блок работы вызывается отдельно, без входных параметров. Для работы обращается к «Object.assign», «EventEmitter», «queueMicrotask».
         end() {
           const socket = Object.assign(new EventEmitter(), { connecting: true });
           queueMicrotask(() => {
@@ -73,6 +79,7 @@ test("Прямая HTTPS-диагностика обходит прокси, н�
             this.emit("response", response);
           });
         },
+        // Демо: На вход получает «error». Для работы обращается к «this.emit».
         destroy(error) { this.emit("error", error); },
       });
     },
@@ -89,6 +96,7 @@ test("Прямая HTTPS-диагностика обходит прокси, н�
   assert.equal(cancelled, 1);
 });
 
+// Демо: Проверка поведения «Прямая HTTPS-диагностика различает отказ TLS, DNS и тайм-аут соединения». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test("Прямая HTTPS-диагностика различает отказ TLS, DNS и тайм-аут соединения", async () => {
   const cases = [
     [Object.assign(Error("private certificate details"), { code: "ERR_TLS_CERT_ALTNAME_INVALID" }), "tls", false],
@@ -98,6 +106,7 @@ test("Прямая HTTPS-диагностика различает отказ TL
   for (const [error, phase, tls] of cases) {
     let destroyed = 0;
     const request = Object.assign(new EventEmitter(), {
+      // Демо: Этот блок работы вызывается отдельно, без входных параметров. Для работы обращается к «queueMicrotask».
       end() {
         queueMicrotask(() => {
           if (phase === "tls") {
@@ -108,10 +117,13 @@ test("Прямая HTTPS-диагностика различает отказ TL
           this.emit("error", error);
         });
       },
+      // Демо: На вход получает «value». Для работы обращается к «this.emit».
       destroy(value) { this.emit("error", value); },
     });
     const result = await directHttpsStatus("https://worker.example.test", {
+      // Демо: Этот блок работы вызывается отдельно, без входных параметров. Ответ передаётся туда, откуда вызвали функцию.
       requestImpl: () => request,
+      // Демо: Этот блок работы вызывается отдельно, без входных параметров. Ответ передаётся туда, откуда вызвали функцию.
       agentFactory: () => ({ destroy() { destroyed++; } }),
     });
     assert.equal(result.serverReachable, false);
@@ -122,16 +134,19 @@ test("Прямая HTTPS-диагностика различает отказ TL
   }
 });
 
+// Демо: Проверка поведения «Прямая HTTPS-диагностика не принимает HTTP origin». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test("Прямая HTTPS-диагностика не принимает HTTP origin", async () => {
   let requests = 0;
   const result = await directHttpsStatus("http://worker.example.test", {
     requestImpl: async () => { requests++; },
+    // Демо: Этот блок работы вызывается отдельно, без входных параметров. Ответ передаётся туда, откуда вызвали функцию.
     agentFactory: () => ({ destroy() {} }),
   });
   assert.equal(result.failure.code, "INVALID_ORIGIN");
   assert.equal(requests, 0);
 });
 
+// Демо: Проверка поведения «Диагностика сообщает только режим прокси и не раскрывает его адрес». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test("Диагностика сообщает только режим прокси и не раскрывает его адрес", () => {
   const secret = "http://user:private@127.0.0.1:8899";
   const config = transportConfiguration({ NODE_USE_ENV_PROXY:"1", HTTPS_PROXY:secret }, []);
@@ -146,6 +161,7 @@ test("Диагностика сообщает только режим прокс
   });
 });
 
+// Демо: Проверка поведения «Диагностика учитывает NO_PROXY для Worker и не меняет маршрут WebSocket». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test("Диагностика учитывает NO_PROXY для Worker и не меняет маршрут WebSocket", () => {
   const origin = "https://worker.example.test";
   const proxy = "http://user:private@proxy.example.test:8899";
@@ -170,6 +186,7 @@ test("Диагностика учитывает NO_PROXY для Worker и не �
   assert.deepEqual(wildcard.https, { mode:"no_proxy", proxyConfigured:true });
 });
 
+// Демо: Проверка поведения «connection_diagnostics combines heartbeat, DNS and direct HTTPS results». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test("connection_diagnostics combines heartbeat, DNS and direct HTTPS results", async () => {
   const timestamp = Date.now();
   let checkedHost;
@@ -191,6 +208,7 @@ test("connection_diagnostics combines heartbeat, DNS and direct HTTPS results", 
   assert(!JSON.stringify(status).includes("token"));
 });
 
+// Демо: Проверка поведения «connection diagnostics exposes an outbox intake block even when transport is connected». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test("connection diagnostics exposes an outbox intake block even when transport is connected", async () => {
   const timestamp = Date.now();
   const status = await connectionDiagnostic(async () => ({
@@ -204,6 +222,7 @@ test("connection diagnostics exposes an outbox intake block even when transport 
   assert.equal(status.outboxBlocked, true);
 });
 
+// Демо: Проверка поведения «При потере связи сохраняется занятость, пауза блокирует запуск». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test("При потере связи сохраняется занятость, пауза блокирует запуск", async () => {
   const states = [],
     waits = [],
@@ -212,7 +231,9 @@ test("При потере связи сохраняется занятость, 
   let count = 0;
   const events = {
     connect() {},
+    // Демо: Этот блок работы вызывается отдельно, без входных параметров. Ответ передаётся туда, откуда вызвали функцию.
     online: () => false,
+    // Демо: На вход получает «ms».
     wait(ms) {
       waits.push(ms);
       if (waits.length === 4) throw stop;
@@ -223,13 +244,17 @@ test("При потере связи сохраняется занятость, 
       timing,
       device: "test",
       events,
+      // Демо: Этот блок работы вызывается отдельно, без входных параметров. Ответ передаётся туда, откуда вызвали функцию.
       readPause: () => count === 0,
+      // Демо: На вход получает «info». Ответ передаётся туда, откуда вызвали функцию.
       publish: (info) => states.push(info),
+      // Демо: Этот блок работы вызывается отдельно, без входных параметров. Для работы обращается к «Object.assign», «Error». Ответ передаётся туда, откуда вызвали функцию.
       post: async () => {
         count++;
         if (count === 3) throw Object.assign(Error("timeout"), { code: timeout });
         return { job: { id: count } };
       },
+      // Демо: На вход получает «job». Для работы обращается к «Promise». Ответ передаётся туда, откуда вызвали функцию.
       run(job) {
         calls.push(job.id);
         return new Promise(() => {});
@@ -250,6 +275,7 @@ test("При потере связи сохраняется занятость, 
   );
 });
 
+// Демо: Проверка поведения «Два опроса используют один сокет, ошибки не раскрывают ответ». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test("Два опроса используют один сокет, ошибки не раскрывают ответ", async (t) => {
   const server = createServer((req, res) => {
     req.resume();
@@ -258,11 +284,13 @@ test("Два опроса используют один сокет, ошибки
     else res.end('{"job":null}');
   });
   let connections = 0;
+  // Демо: Этот обработчик запускается, когда приходит событие «connection». Ответ передаётся туда, откуда вызвали функцию.
   server.on("connection", () => connections++);
   server.keepAliveTimeout = 15000;
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const dispatcher = createDispatcher(timing, false);
+  // Демо: Этот обработчик вызывается при событии, которое регистрируем здесь. Для работы обращается к «dispatcher.destroy», «server.close».
   t.after(async () => {
     await dispatcher.destroy();
     server.close();
@@ -276,6 +304,7 @@ test("Два опроса используют один сокет, ошибки
   await assert.rejects(post("/invalid", {}), /code=SyntaxError status=response$/);
 });
 
+// Демо: Проверка поведения «MCP проверяет владельца до обращения к очереди». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test("MCP проверяет владельца до обращения к очереди", async () => {
   const req = new Request("https://example.org/mcp", {
     method: "POST",
@@ -292,6 +321,7 @@ test("MCP проверяет владельца до обращения к оч�
   assert.equal((await result.json()).result.content[0].text, "[]");
 });
 
+// Демо: Проверка поведения «Зависший ответ ограничен тайм-аутом, следующий опрос проходит». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test("Зависший ответ ограничен тайм-аутом, следующий опрос проходит", async context => {
   const server = createServer((request, response) => {
     request.resume();
@@ -301,6 +331,7 @@ test("Зависший ответ ограничен тайм-аутом, сле
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const dispatcher = createDispatcher(timing, false);
+  // Демо: Этот обработчик вызывается при событии, которое регистрируем здесь. Для работы обращается к «dispatcher.destroy», «server.closeAllConnections», «server.close».
   context.after(async () => {
     await dispatcher.destroy();
     server.closeAllConnections();

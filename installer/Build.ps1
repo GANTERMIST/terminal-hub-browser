@@ -1,3 +1,4 @@
+# Демо: Собирает установочный пакет из файлов проекта; это этап выпуска, не часть выполнения задания.
 $ErrorActionPreference = 'Stop'
 $src = Split-Path $PSScriptRoot
 & node (Join-Path $src 'scripts/prepare.mjs')

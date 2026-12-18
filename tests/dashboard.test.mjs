@@ -1,3 +1,4 @@
+// Демо: Проверяет данные, которые сервер готовит для панели устройств.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { runInNewContext } from 'node:vm';
@@ -5,6 +6,7 @@ import { readFile } from 'node:fs/promises';
 import { setup } from './queue-fixture.mjs';
 import { plot } from '../worker/charts.mjs';
 
+// Демо: Проверка поведения «empty new minute extends the chart without rescanning or mutating its previous response». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test('empty new minute extends the chart without rescanning or mutating its previous response', async context => {
   const now = Math.floor(Date.now() / 60000) * 60000;
   context.mock.timers.enable({ apis:['Date'], now });
@@ -23,6 +25,7 @@ test('empty new minute extends the chart without rescanning or mutating its prev
   assert(counts.rows < 10);
 });
 
+// Демо: Проверка поведения «summary follows half-open bounds, exact p95, device isolation and late results». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test('summary follows half-open bounds, exact p95, device isolation and late results', async context => {
   const minute = 60000;
   const now = Math.floor(Date.now() / minute) * minute + 20000;
@@ -61,6 +64,7 @@ test('summary follows half-open bounds, exact p95, device isolation and late res
   assert.equal((await hub.dashboard())[0].count, 0);
 });
 
+// Демо: Проверка поведения «tool metrics count errors and repeated finish deliveries without replacing the first result». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test('tool metrics count errors and repeated finish deliveries without replacing the first result', async context => {
   const now = Math.floor(Date.now()/60000)*60000;
   context.mock.timers.enable({apis:['Date'], now});
@@ -90,6 +94,7 @@ test('tool metrics count errors and repeated finish deliveries without replacing
   assert.deepEqual(hub.status(okId).result,success);
 });
 
+// Демо: Проверка поведения «tool metrics cleanup removes expired and orphaned rows with their timings». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test('tool metrics cleanup removes expired and orphaned rows with their timings', async context => {
   const now = Date.now();
   context.mock.timers.enable({apis:['Date'], now});
@@ -102,6 +107,7 @@ test('tool metrics cleanup removes expired and orphaned rows with their timings'
   assert.equal(db.prepare('SELECT COUNT(*) AS count FROM tool_metrics').get().count,0);
 });
 
+// Демо: Проверка поведения «legacy timing rows migrate to tool/error aggregates and cache survives DO reconstruction». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test('legacy timing rows migrate to tool/error aggregates and cache survives DO reconstruction', async context => {
   const now = Date.now();
   context.mock.timers.enable({apis:['Date'], now});
@@ -121,11 +127,13 @@ test('legacy timing rows migrate to tool/error aggregates and cache survives DO 
   db.close();
 });
 
+// Демо: Проверка поведения «panel history uses bounded index searches, including the aggregate returning one row». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test('panel history uses bounded index searches, including the aggregate returning one row', async context => {
   context.mock.timers.enable({apis:['Date'], now:Date.now()});
   const { h:hub, db, storage } = setup();
   const execute = storage.sql.exec;
   const plans = new Map();
+  // Демо: На вход получает «query», «args». Для работы обращается к «test», «all», «db.prepare». Ответ передаётся туда, откуда вызвали функцию.
   storage.sql.exec = (query,...args) => {
     if (/^SELECT .* FROM (timings|network_samples|connections) /.test(query)) {
       plans.set(query,db.prepare('EXPLAIN QUERY PLAN '+query).all(...args).map(row=>row.detail).join(' '));
@@ -144,6 +152,7 @@ test('panel history uses bounded index searches, including the aggregate returni
   db.close();
 });
 
+// Демо: Проверка поведения «moving month matches cold calculations across boundaries and skips unused connection history». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test('moving month matches cold calculations across boundaries and skips unused connection history', async context => {
   const start = Date.UTC(2026,11,14,6,59,30);
   context.mock.timers.enable({apis:['Date'], now:start});
@@ -174,6 +183,7 @@ test('moving month matches cold calculations across boundaries and skips unused 
   db.close();
 });
 
+// Демо: Проверка поведения «cleanup invalidates summaries only when persisted timings actually expire». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test('cleanup invalidates summaries only when persisted timings actually expire', async context => {
   const now = Date.now();
   context.mock.timers.enable({apis:['Date'], now});
@@ -188,6 +198,7 @@ test('cleanup invalidates summaries only when persisted timings actually expire'
   db.close();
 });
 
+// Демо: Проверка поведения «chart reuses parsed data and schedules one frame per pointer burst». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test('chart reuses parsed data and schedules one frame per pointer burst', () => {
   const listeners = new Map();
   let parses = 0, paints = 0, points = 0;
@@ -195,6 +206,7 @@ test('chart reuses parsed data and schedules one frame per pointer burst', () =>
     setAttribute(){},style:{getPropertyValue:()=>'red'}}));
   const frames = [];
   const canvas = { clientWidth:500, clientHeight:200, matches:() => true,
+    // Демо: Этот блок работы вызывается отдельно, без входных параметров. Для работы обращается к «Proxy». Ответ передаётся туда, откуда вызвали функцию.
     getContext:() => new Proxy({ clearRect() { paints++; }, arc(){points++;}, measureText:() => ({width:10}) },
       { get:(target, name) => target[name] ?? (() => {}) }) };
   const chart = { dataset:{ range:'{"from":0,"to":600000}', get values() {
@@ -203,6 +215,7 @@ test('chart reuses parsed data and schedules one frame per pointer burst', () =>
   } }, querySelector:selector => selector === 'canvas' ? canvas : {}, querySelectorAll:selector => selector==='[data-metric]'?metrics:[] };
   const view = { querySelector:() => chart, addEventListener:(name, handler) => listeners.set(name, handler) };
   runInNewContext(plot, { view, window:{ addEventListener() {} }, location:{ search:'' }, URLSearchParams,
+    // Демо: На вход получает «handler». Ответ передаётся туда, откуда вызвали функцию.
     requestAnimationFrame(handler) { frames.push(handler); return frames.length; } });
   for (let index = 0; index < 1000; index++) listeners.get('pointermove')({ target:canvas, offsetX:index%500 });
   assert.equal(frames.length, 1);
@@ -212,16 +225,20 @@ test('chart reuses parsed data and schedules one frame per pointer burst', () =>
   assert.equal(parses, 1);
 });
 
+// Демо: Проверка поведения «zoom at the minute limit skips requests and dragging uses the visible scale». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test('zoom at the minute limit skips requests and dragging uses the visible scale', () => {
   const handlers = {}, queries = [];
   const start = Math.floor(Date.now()/60000)*60000-3600000;
   const canvas = {clientWidth:500,clientHeight:220,matches:()=>true,setPointerCapture(){},
+    // Демо: Этот блок работы вызывается отдельно, без входных параметров. Для работы обращается к «Proxy». Ответ передаётся туда, откуда вызвали функцию.
     getContext:()=>new Proxy({measureText:()=>({width:10})},{get:(target,name)=>target[name]??(()=>{})})};
   const chart = {dataset:{range:JSON.stringify({from:start,to:start+60000}),
     values:JSON.stringify([{start,interval:60000,end:start+3600000,series:[Array(60).fill(5)]}])},
+    // Демо: На вход получает «name». Ответ передаётся туда, откуда вызвали функцию.
     querySelector:name=>name==='canvas'?canvas:{},querySelectorAll:()=>[]};
   const page = {view:{querySelector:()=>chart,addEventListener(name,handler){handlers[name]=handler;}},
     window:{addEventListener(){}},location:{search:''},URLSearchParams,requestAnimationFrame:()=>1,
+    // Демо: На вход получает «query».
     setQuery(query){queries.push(query);}};
   runInNewContext(plot,page);
   page.zoom(0.8,0.5);
@@ -234,6 +251,7 @@ test('zoom at the minute limit skips requests and dragging uses the visible scal
   assert.equal(queries[1],`from=${start+600000}&to=${start+900000}`);
 });
 
+// Демо: Проверка поведения «refresh drops stale responses, debounces changes and reports timeouts». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test('refresh drops stale responses, debounces changes and reports timeouts', async () => {
   const source = await readFile(new URL('../worker/panel.mjs', import.meta.url), 'utf8');
   const script = source.split('const refresh = `')[1].split('${plot}')[0];
@@ -243,8 +261,11 @@ test('refresh drops stale responses, debounces changes and reports timeouts', as
   const page = {
     document:{ querySelector:name => name === '#view' ? view : status, addEventListener() {} },
     history:{ replaceState() {} }, location:{ search:'' }, window:{ addEventListener() {}, scrollTo() {} },
+    // Демо: На вход получает «action», «delay». Ответ передаётся туда, откуда вызвали функцию.
     setTimeout(action, delay) { timers.set(action, delay); return action; },
+    // Демо: На вход получает «action». Для работы обращается к «timers.delete».
     clearTimeout(action) { timers.delete(action); },
+    // Демо: На вход получает «url», «options». Для работы обращается к «Promise». Ответ передаётся туда, откуда вызвали функцию.
     fetch(url, options) { return new Promise((resolve, reject) => requests.push({ url, options, resolve, reject })); },
     AbortController, drag:null, draw() {},
   };
@@ -271,17 +292,21 @@ test('refresh drops stale responses, debounces changes and reports timeouts', as
   assert.deepEqual([...timers.values()], [15000]);
 });
 
+// Демо: Проверка поведения «a slow refresh respects new edits and drag, and access denial stops updates». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test('a slow refresh respects new edits and drag, and access denial stops updates', async () => {
   const source = await readFile(new URL('../worker/panel.mjs', import.meta.url), 'utf8');
   const script = source.split('const refresh = `')[1].split('${plot}')[0];
   const handlers = {}, timers = new Set();
   const view = { innerHTML:'original', querySelector:()=>null, replaceChildren(){this.innerHTML='';},
+    // Демо: На вход получает «name», «callback».
     addEventListener(name,callback){handlers[name]=callback;} };
   let finish, requests=0, redirected=false;
   const page = {
     document:{querySelector:name=>name==='#view'?view:{}, addEventListener(){}},
     window:{addEventListener(){},scrollTo(){}}, location:{search:'',replace(){redirected=true;}},
+    // Демо: На вход получает «action». Для работы обращается к «timers.add». Ответ передаётся туда, откуда вызвали функцию.
     setTimeout(action){timers.add(action);return action;},clearTimeout(action){timers.delete(action);},
+    // Демо: Этот блок работы вызывается отдельно, без входных параметров. Для работы обращается к «Promise». Ответ передаётся туда, откуда вызвали функцию.
     fetch(){requests++;return new Promise(resolve=>{finish=resolve;});},AbortController,drag:null,draw(){},
   };
   runInNewContext(script,page);
@@ -303,6 +328,7 @@ test('a slow refresh respects new edits and drag, and access denial stops update
   assert.equal(timers.size,0);
 });
 
+// Демо: Проверка поведения «local dashboard bounds slow requests, clears hidden data and stops on denial». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test('local dashboard bounds slow requests, clears hidden data and stops on denial', async () => {
   const source = await readFile(new URL('../dashboard.html',import.meta.url),'utf8');
   const nodes = {refresh:{},device:{},status:{},rows:{replaceChildren(){this.textContent='';}}};
@@ -310,7 +336,9 @@ test('local dashboard bounds slow requests, clears hidden data and stops on deni
   const page = {
     document:{hidden:false,getElementById:id=>nodes[id],addEventListener(name,callback){handlers[name]=callback;}},
     location:{hash:'',pathname:'/'},history:{replaceState(){}},window:{addEventListener(){}},AbortController,
+    // Демо: На вход получает «action», «delay». Ответ передаётся туда, откуда вызвали функцию.
     setTimeout(action,delay){timers.set(action,delay);return action;},clearTimeout(action){timers.delete(action);},
+    // Демо: На вход получает «url», «options». Для работы обращается к «Promise». Ответ передаётся туда, откуда вызвали функцию.
     fetch(url,options){return new Promise(resolve=>requests.push({resolve,signal:options.signal}));},
   };
   runInNewContext(source.split('<script>')[1].split('</script>')[0],page);

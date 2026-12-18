@@ -11,6 +11,7 @@ if(!$blob -or (git -C $root hash-object $exe) -ne $blob){throw 'Commit the teste
 $sha=(Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
 $size=(Get-Item $exe).Length
 $message=@('TerminalHub-Windows-v1',$Build,$commit,$sha,$size) -join [char]10
+# Демо: Закрытый ключ издателя используется локально для подписи описания пакета. В GitHub отправляется подпись, не ключ.
 $key=[Security.Cryptography.CngKey]::Open($project.signingKeyName)
 $rsa=[Security.Cryptography.RSACng]::new($key)
 try{

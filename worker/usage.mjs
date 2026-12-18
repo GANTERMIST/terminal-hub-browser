@@ -1,11 +1,16 @@
+// Демо: Квота — ограничение на объём использования облака.
+// Демо: Этот файл берёт замеры и оценивает, каких значений можно ожидать к концу дня, если нагрузка не изменится.
 const format = new Intl.NumberFormat("ru-RU");
 const date = new Intl.DateTimeFormat("ru-RU", {
   timeZone: "Asia/Yekaterinburg", dateStyle: "short", timeStyle: "short",
 });
+// Демо: На вход получает «value». Для работы обращается к «Number.isFinite», «Date.parse», «date.format». Ответ передаётся туда, откуда вызвали функцию.
 export function localTime(value) {
   return value && Number.isFinite(Date.parse(value)) ? date.format(new Date(value)) : "нет данных";
 }
 
+// Демо: Прогноз не знает будущую нагрузку. Он продолжает текущий средний темп до полуночи UTC.
+// Демо: Если замеров недостаточно или они слишком старые, лучше не показывать число.
 export function quotaForecast(sample, now = new Date()) {
   const stamp = Date.parse(sample?.at ?? "");
   if (!Number.isSafeInteger(sample?.used) || sample.used < 0 || !Number.isFinite(stamp) || stamp > now.getTime()
@@ -28,6 +33,7 @@ export function quotaForecast(sample, now = new Date()) {
   return Math.max(sample.used, Math.ceil(sample.used + rate * (reset - stamp)));
 }
 
+// Демо: На вход получает «env», «now», «history». Для работы обращается к «Date», «Number.isSafeInteger», «stamp.toISOString». Ответ передаётся туда, откуда вызвали функцию.
 export async function quota(env, now = new Date(), history = []) {
   const sample = await env.OAUTH_KV.get("terminal-hub:workers-usage:v1", "json").catch(() => null);
   const stamp = new Date(sample?.at ?? NaN);

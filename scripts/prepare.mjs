@@ -1,3 +1,4 @@
+// Демо: Подготовительные проверки исходников и согласованности файлов перед сборкой.
 // Run only on a trusted working tree. This never runs on agent startup.
 import {readFile,writeFile,rename,rm} from "node:fs/promises";
 import {createHash,randomUUID} from "node:crypto";
@@ -6,6 +7,7 @@ import {join,resolve} from "node:path";
 import {devices} from "../devices.mjs";
 import project from "../agent/project.json" with {type:"json"};
 const root=fileURLToPath(new URL("../",import.meta.url));
+// Демо: На вход получает «p». Для работы обращается к «Number.isSafeInteger», «Error», «test».
 export function validateProject(p){
   const t=p.timing;
   for(const name of ["pollMs","requestMs","backoffMaxMs","queuedMs","waitMs","offlineMs"]){
@@ -23,6 +25,7 @@ export function validateProject(p){
      !/^[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9.-]+)?$/.test(p.version) ||
      !/^[a-z0-9_-]+$/i.test(p.channel))throw Error("Check agent/project.json");
 }
+// Демо: На вход получает «dir», «write». Для работы обращается к «digest», «update», «createHash». Ответ передаётся туда, откуда вызвали функцию.
 export async function prepare(dir,write=false){
   const files=["desktop.py","consent_terminal.py","codex-consent.py","usage_history.py","windows-tools.mjs","codex-workspace.mjs"];
   const hashes={};

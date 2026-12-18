@@ -1,3 +1,4 @@
+# Демо: Для старых установок настраивает фоновое скачивание проверенного обновления без автоматического запуска.
 param([switch]$Disable)
 # Optional bridge for clients predating the tray. Only downloads verified packages.
 $ErrorActionPreference='Stop'

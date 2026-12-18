@@ -1,3 +1,5 @@
+// Демо: В этом файле описано, что именно агент делает в Windows: запускает PowerShell, открывает процессы или работает с файлами.
+// Демо: Кнопки и названия инструментов подключаются в других файлах; здесь находится исполнение.
 import { createHash, randomUUID } from "node:crypto";
 import { execFile, spawn } from "node:child_process";
 import { lstat, link, open, opendir, realpath, stat, unlink } from "node:fs/promises";
@@ -16,8 +18,10 @@ const idleMs = 30 * 60_000;
 const maxTransfers = 8;
 const maxCompletedTransfers = 128;
 
+// Демо: На вход получает «name». Для работы обращается к «Object.fromEntries», «Object.entries». Ответ передаётся туда, откуда вызвали функцию.
 export function adminSchema(name) {
   const { properties, required } = adminTools[name];
+  // Демо: На вход получает «spec». Для работы обращается к «max», «min», «int». Ответ передаётся туда, откуда вызвали функцию.
   function schemaFor(spec) {
     if (spec.type === "integer") return z.number().int().min(spec.minimum).max(spec.maximum);
     if (spec.type === "array") return z.array(schemaFor(spec.items)).min(spec.minItems).max(spec.maxItems);
@@ -31,12 +35,14 @@ export function adminSchema(name) {
   }));
 }
 
+// Демо: На вход получает «value». Для работы обращается к «test», «Error», «normalize». Ответ передаётся туда, откуда вызвали функцию.
 function absolutePath(value) {
   if (!/^[a-z]:[\\/]/i.test(value) || /[\x00-\x1f<>:"|?*]/.test(value.slice(2)))
     throw Error("Укажите абсолютный путь на диске Windows, например C:\\Data.");
   return normalize(value);
 }
 
+// Демо: На вход получает «value». Для работы обращается к «realpath», «absolutePath», «isDirectory». Ответ передаётся туда, откуда вызвали функцию.
 async function directory(value) {
   const path = await realpath(absolutePath(value));
   absolutePath(path);
@@ -44,6 +50,7 @@ async function directory(value) {
   return path;
 }
 
+// Демо: На вход получает «path». Для работы обращается к «lstat», «Error».
 async function requireAbsent(path) {
   try { await lstat(path); }
   catch (error) {
@@ -53,15 +60,18 @@ async function requireAbsent(path) {
   throw Error("Файл уже существует.");
 }
 
+// Демо: На вход получает «left», «right». Ответ передаётся туда, откуда вызвали функцию.
 function sameFile(left, right) {
   return left.dev === right.dev && left.ino === right.ino;
 }
 
+// Демо: На вход получает «left», «right». Для работы обращается к «sameFile». Ответ передаётся туда, откуда вызвали функцию.
 function stableRead(left, right) {
   return sameFile(left, right) && left.size === right.size && left.mtimeNs === right.mtimeNs
     && left.ctimeNs === right.ctimeNs;
 }
 
+// Демо: На вход получает «value». Для работы обращается к «Buffer.from», «Error». Ответ передаётся туда, откуда вызвали функцию.
 function canonicalBlock(value) {
   const bytes = Buffer.from(value, "base64");
   if (!bytes.length || bytes.length > CHUNK_BYTES || bytes.toString("base64") !== value)
@@ -69,12 +79,14 @@ function canonicalBlock(value) {
   return bytes;
 }
 
+// Демо: На вход получает поля объекта. Для работы обращается к «Map», «Set», «setInterval». Ответ передаётся туда, откуда вызвали функцию.
 export function adminHandlers({ approve, env }) {
   const transfers = new Map();
   const completedTransfers = new Map();
   const processes = new Map();
   const pendingOpens = new Set();
 
+  // Демо: На вход получает «id», «transfer». Для работы обращается к «transfers.delete», «transfer.handle.close», «unlink».
   async function discard(id, transfer) {
     transfers.delete(id);
     await transfer.handle?.close();
@@ -91,6 +103,7 @@ export function adminHandlers({ approve, env }) {
   }, 60_000);
   cleanup.unref();
 
+  // Демо: На вход получает «id», «transfer». Для работы обращается к «completedTransfers.delete», «next», «completedTransfers.keys».
   function rememberCompleted(id, transfer) {
     completedTransfers.delete(id);
     completedTransfers.set(id, transfer);
@@ -98,6 +111,7 @@ export function adminHandlers({ approve, env }) {
       completedTransfers.delete(completedTransfers.keys().next().value);
   }
 
+  // Демо: На вход получает «id», «mode», «callback». Для работы обращается к «Error», «Date.now», «discard». Ответ передаётся туда, откуда вызвали функцию.
   async function useTransfer(id, mode, callback) {
     const transfer = transfers.get(id);
     if (!transfer || (mode && transfer.mode !== mode)) throw Error("Передача не найдена.");
@@ -115,17 +129,22 @@ export function adminHandlers({ approve, env }) {
   }
 
   const handlers = {
+    // Демо: Вход: текст команды, папка запуска и допустимое время работы.
+    // Демо: Передаём эти данные вспомогательной программе. Она запускает PowerShell и возвращает вывод, ошибки и код завершения.
     async powershell_run({ script, cwd, timeout_ms = DEFAULT_TIMEOUT }, progress, confirm = approve) {
       if (!terminalCommandAllowed(script)) throw Error("Команда запрещена или недопустима.");
       const working = await directory(cwd ?? env.USERPROFILE);
       await confirm("Выполнить Windows PowerShell в " + working + "\nЛимит " + timeout_ms + " мс\n" + script);
       if (await directory(working) !== working) throw Error("Рабочий каталог изменился.");
+      // Демо: Готовим текст команды в формате, который принимает PowerShell.
+      // Демо: Передаём его Python вместе со временем ожидания: Python запустит PowerShell и соберёт вывод.
       const encoded = Buffer.from("$OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false);\r\n" + script, "utf16le").toString("base64");
       const pending = run("python.exe", ["-I", supervisor, String(timeout_ms), encoded, progress ? "preview" : "final"], {
         env, cwd: working, windowsHide: true, timeout: timeout_ms + 8000, maxBuffer: 1_100_000,
       });
       if (progress) {
         let buffer="", index=0;
+        // Демо: Этот обработчик запускается, когда приходит событие «новый кусок данных». Для работы обращается к «parts.pop», «progress».
         pending.child.stderr.setEncoding("utf8").on("data",chunk=>{
           const parts=(buffer+chunk).split("\n");
           buffer=parts.pop().slice(-30000);
@@ -137,10 +156,13 @@ export function adminHandlers({ approve, env }) {
         });
       }
       const {stdout}=await pending;
+      // Демо: Вместо отдельного текста и ошибок Python прислал одну строку JSON — текст с полями.
+      // Демо: Если код завершения ненулевой или время вышло, отмечаем ответ как ошибку инструмента.
       const result = JSON.parse(stdout);
       return { ...textResult(JSON.stringify(result)), isError: result.timed_out || result.exit_code !== 0 };
     },
 
+    // Демо: На вход получает поля объекта. Для работы обращается к «realpath», «absolutePath», «toLowerCase». Ответ передаётся туда, откуда вызвали функцию.
     async process_start({ executable, arguments: args = [], cwd }) {
       const path = await realpath(absolutePath(executable));
       absolutePath(path);
@@ -159,12 +181,14 @@ export function adminHandlers({ approve, env }) {
       const id = randomUUID();
       const exited = once(child, "exit");
       processes.set(id, { child, exited, path });
+      // Демо: Этот блок работы вызывается отдельно, без входных параметров. Для работы обращается к «processes.delete». Ответ передаётся туда, откуда вызвали функцию.
       const forget = () => processes.delete(id);
       exited.then(forget, forget);
       child.unref();
       return { process_id: id, pid: child.pid };
     },
 
+    // Демо: На вход получает поля объекта. Для работы обращается к «Error», «approve», «process.child.kill». Ответ передаётся туда, откуда вызвали функцию.
     async process_stop({ process_id: id }) {
       const process = processes.get(id);
       if (!process) throw Error("Процесс завершился или не запускался этим сеансом агента.");
@@ -176,6 +200,7 @@ export function adminHandlers({ approve, env }) {
       return { process_id: id, stopped: true };
     },
 
+    // Демо: На вход получает поля объекта. Для работы обращается к «directory», «approve», «Error». Ответ передаётся туда, откуда вызвали функцию.
     async directory_list({ path, offset = 0, limit = 100 }) {
       const target = await directory(path);
       await approve("Показать содержимое каталога " + target);
@@ -191,6 +216,7 @@ export function adminHandlers({ approve, env }) {
       return { path: target, entries, next_offset: null };
     },
 
+    // Демо: На вход получает поля объекта. Для работы обращается к «absolutePath», «test», «Error». Ответ передаётся туда, откуда вызвали функцию.
     async file_open({ path, mode, size, sha256, transfer_id }) {
       const requested = absolutePath(path);
       if (transfer_id !== undefined && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(transfer_id))
@@ -282,6 +308,7 @@ export function adminHandlers({ approve, env }) {
       }
     },
 
+    // Демо: На вход получает поля объекта. Для работы обращается к «useTransfer». Ответ передаётся туда, откуда вызвали функцию.
     async file_read_chunk({ transfer_id: id, offset, length = CHUNK_BYTES }) {
       return useTransfer(id, "read", async ({ handle, initial, size }) => {
         if (offset > size) throw Error("Смещение за концом файла.");
@@ -298,6 +325,7 @@ export function adminHandlers({ approve, env }) {
       });
     },
 
+    // Демо: На вход получает поля объекта. Для работы обращается к «canonicalBlock», «digest», «update». Ответ передаётся туда, откуда вызвали функцию.
     async file_write_chunk({ transfer_id: id, offset, data_base64: data }) {
       const bytes = canonicalBlock(data);
       const hash = createHash("sha256").update(bytes).digest("hex");
@@ -319,6 +347,7 @@ export function adminHandlers({ approve, env }) {
       });
     },
 
+    // Демо: На вход получает поля объекта. Для работы обращается к «stableRead», «stat», «Error». Ответ передаётся туда, откуда вызвали функцию.
     async file_commit({ transfer_id: id }) {
       const completed = completedTransfers.get(id);
       if (completed) {
@@ -353,6 +382,7 @@ export function adminHandlers({ approve, env }) {
       });
     },
 
+    // Демо: На вход получает поля объекта. Для работы обращается к «completedTransfers.delete», «useTransfer». Ответ передаётся туда, откуда вызвали функцию.
     async file_close({ transfer_id: id }) {
       const completed = completedTransfers.get(id);
       if (completed) {

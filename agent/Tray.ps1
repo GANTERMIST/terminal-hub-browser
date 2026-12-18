@@ -1,4 +1,5 @@
-﻿param([switch]$SelfTest)
+﻿# Демо: Интерфейс в области уведомлений Windows: показывает состояние и предоставляет команды управления клиентом.
+param([switch]$SelfTest)
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Windows.Forms,System.Drawing
 $base=Join-Path $env:LOCALAPPDATA TerminalHub
@@ -11,8 +12,10 @@ $icon=New-Object Windows.Forms.NotifyIcon
 $icon.Icon=[Drawing.SystemIcons]::Warning
 $menu=New-Object Windows.Forms.ContextMenuStrip
 $icon.ContextMenuStrip=$menu
+# Демо: На вход получает «title», «action».
 function Add-ItemAction($title,$action) {
   $item=$menu.Items.Add($title)
+  # Демо: Этот блок вызывается без входных данных. Внутри обращается к «add_Click».
   $item.add_Click($action)
   return $item
 }
@@ -37,6 +40,7 @@ $off=Join-Path $updates 'disabled.flag'
 $script:nextCheck=[DateTime]::MinValue
 $script:checkTime=0
 $script:manual=$false
+# Демо: Проверяет наличие новой версии из значка Windows. Саму установку эта функция не запускает.
 function Start-UpdateCheck {
   $script:nextCheck=(Get-Date).AddHours(6)
   Start-Process node.exe -ArgumentList ('"'+$PSScriptRoot+'\updates.mjs"') -WindowStyle Hidden
@@ -52,6 +56,7 @@ $auto.Checked=!(Test-Path $off)
 [void](Add-ItemAction 'Закрыть значок' {[Windows.Forms.Application]::ExitThread()})
 $timer=New-Object Windows.Forms.Timer
 $timer.Interval=2000
+# Демо: Этот блок вызывается без входных данных. Внутри обращается к «add_Tick».
 $timer.add_Tick({
   if($auto.Checked -and (Get-Date) -ge $script:nextCheck){Start-UpdateCheck}
   try{

@@ -1,3 +1,5 @@
+// Демо: Здесь собран список действий, которые местный сервер умеет выполнять.
+// Демо: Имя из запроса связываем с функцией: например, просьбу узнать версию переводим в запуск конкретной проверки.
 import integrity from "./integrity.json" with { type: "json" };
 import { policy, localAllowed, visible } from "../policy.mjs";
 import { spawn, execFile } from "node:child_process";
@@ -23,6 +25,7 @@ const modeFile = join(process.env.LOCALAPPDATA, "TerminalHub", "approval-mode.js
 const sessionIdleMs = 30 * 60 * 1000;
 
 // Это только подпись в каталоге. Решение по каждому вызову принимает консоль.
+// Демо: Этот блок работы вызывается отдельно, без входных параметров. Для работы обращается к «readFile». Ответ передаётся туда, откуда вызвали функцию.
 async function confirmationMode() {
   try {
     const raw = await readFile(modeFile);
@@ -34,12 +37,14 @@ async function confirmationMode() {
   }
 }
 
+// Демо: На вход получает «transports». Для работы обращается к «Object.fromEntries», «Object.entries». Ответ передаётся туда, откуда вызвали функцию.
 function permittedSources(transports) {
   return Object.fromEntries(Object.entries(transports)
     .filter(([source]) => Object.hasOwn(policy.localTools, source))
     .map(([source, config]) => [source, { ...config, tools: policy.localTools[source] }]));
 }
 
+// Демо: Этот блок работы вызывается отдельно, без входных параметров. Для работы обращается к «permittedSources», «readFile». Ответ передаётся туда, откуда вызвали функцию.
 async function readConfig() {
   try {
     return permittedSources(JSON.parse(await readFile(machineConfig, "utf8")));
@@ -58,27 +63,34 @@ const localHelper = fileURLToPath(new URL("desktop.py", import.meta.url));
 
 // Диалоги идут по одному. После подтверждения задачи выполняются независимо.
 let prompt = Promise.resolve();
+// Демо: На вход получает «action», «args», «description». Ответ передаётся туда, откуда вызвали функцию.
 function desktop(action, args, description) {
   const current = prompt.then(() => desktopRequest(action,args,description));
   prompt = current.catch(() => {});
   return current;
 }
 
+// Демо: На вход получает «action», «args», «description». Для работы обращается к «Promise.all», «spawn», «on». Ответ передаётся туда, откуда вызвали функцию.
 async function desktopRequest(action, args, description) {
   const files = ["desktop.py", "consent_terminal.py", "usage_history.py", "windows-tools.mjs"];
   await Promise.all(files.map(name => verifyHash(new URL(name, import.meta.url), integrity[name])));
   const child = spawn("python.exe", [localHelper], { env: safeEnv, windowsHide: true, timeout: 35000 });
   let output = "";
   let errors = "";
+  // Демо: Этот обработчик запускается, когда приходит событие «новый кусок данных».
   child.stdout.setEncoding("utf8").on("data", (chunk) => {
     output += chunk;
   });
+  // Демо: Этот обработчик запускается, когда приходит событие «новый кусок данных».
   child.stderr.setEncoding("utf8").on("data", (chunk) => {
     errors = (errors + chunk).slice(-600);
   });
   const result = new Promise((resolve, reject) => {
+    // Демо: Этот обработчик запускается, когда приходит событие «ошибка».
     child.on("error", reject);
+    // Демо: Этот обработчик запускается, когда приходит событие «ошибка».
     child.stdin.on("error", reject);
+    // Демо: Этот обработчик запускается, когда приходит событие «закрытие соединения или потока». Для работы обращается к «Error».
     child.on("close", (code) => {
       try {
         const value = JSON.parse(output);
@@ -93,6 +105,7 @@ async function desktopRequest(action, args, description) {
   return result;
 }
 
+// Демо: На вход получает «transport», «callback». Для работы обращается к «Client», «client.connect», «callback». Ответ передаётся туда, откуда вызвали функцию.
 async function using(transport, callback) {
   const client = new Client({ name: "laptop-hub", version: "2.0.0" });
   try {
@@ -103,6 +116,7 @@ async function using(transport, callback) {
   }
 }
 
+// Демо: На вход получает «config». Для работы обращается к «Array.isArray», «StdioClientTransport», «fileURLToPath». Ответ передаётся туда, откуда вызвали функцию.
 function localSource(config) {
   if (config.command && Array.isArray(config.args)) {
     return new StdioClientTransport({
@@ -129,10 +143,12 @@ function localSource(config) {
   return new StreamableHTTPClientTransport(url);
 }
 
+// Демо: Храним соединения с локальными MCP, чтобы не запускать один и тот же процесс на каждый вызов.
 function localSessions(server) {
   const sessions = new Map();
   let closed = false;
 
+  // Демо: На вход получает «source», «entry». Для работы обращается к «sessions.delete», «clearTimeout», «entry.client.close».
   async function close(source, entry) {
     if (sessions.get(source) !== entry) return;
     sessions.delete(source);
@@ -140,6 +156,7 @@ function localSessions(server) {
     await entry.client.close().catch(() => {});
   }
 
+  // Демо: Этот блок работы вызывается отдельно, без входных параметров. Для работы обращается к «process.stdin.off», «process.off», «Promise.all».
   async function shutdown() {
     closed = true;
     process.stdin.off("end", shutdown);
@@ -149,15 +166,19 @@ function localSessions(server) {
 
   if (server.server) {
     // StdioServerTransport не вызывает onclose при EOF от родительского процесса.
+    // Демо: Этот обработчик запускается, когда приходит событие «end».
     process.stdin.once("end", shutdown);
+    // Демо: Этот обработчик запускается, когда приходит событие «завершение процесса».
     process.once("exit", shutdown);
     const previous = server.server.onclose;
+    // Демо: Этот блок работы вызывается отдельно, без входных параметров. Для работы обращается к «previous.call», «shutdown». Ответ передаётся туда, откуда вызвали функцию.
     server.server.onclose = () => {
       previous?.call(server.server);
       return shutdown();
     };
   }
 
+  // Демо: Этот блок работы вызывается отдельно, без входных параметров. Для работы обращается к «readConfig», «Promise.all». Ответ передаётся туда, откуда вызвали функцию.
   async function load() {
     let sources;
     try {
@@ -171,6 +192,7 @@ function localSessions(server) {
     }
   }
 
+  // Демо: На вход получает «source», «config», «callback». Для работы обращается к «Array.isArray», «using», «localSource». Ответ передаётся туда, откуда вызвали функцию.
   async function call(source, config, callback) {
     if (config.persistent !== true || !config.command || !Array.isArray(config.args) || config.builtin)
       return using(localSource(config), callback);
@@ -205,6 +227,7 @@ function localSessions(server) {
   return { load, call };
 }
 
+// Демо: На вход получает «name», «config». Для работы обращается к «Array.isArray», «URL». Ответ передаётся туда, откуда вызвали функцию.
 function sourceDescription(name, config) {
   const safeName = String(name).replace(/[\x00-\x1f\x7f]/g, "?").slice(0, 80);
   if (config.command && Array.isArray(config.args)) {
@@ -222,6 +245,7 @@ function sourceDescription(name, config) {
   return safeName + " / MCP: " + String(config.builtin ?? "unknown").slice(0, 80);
 }
 
+// Демо: На вход получает «client», «allow». Для работы обращается к «client.listTools». Ответ передаётся туда, откуда вызвали функцию.
 async function exposedTools(client, allow) {
   let cursor;
   const tools = [];
@@ -233,6 +257,7 @@ async function exposedTools(client, allow) {
   return tools;
 }
 
+// Демо: Регистрируем инструменты и связываем вызовы MCP с нужными локальными обработчиками.
 export function attach(server) {
   let browserSession;
   const mcp = localSessions(server);
@@ -240,6 +265,7 @@ export function attach(server) {
     message(JSON.stringify({ local: hostname(), devices: [] }))
   );
 
+  // Демо: На вход получает «name», «description», «schema», «local», «readOnly». Для работы обращается к «visible», «server.registerTool».
   function tool(name, description, schema, local, readOnly = false) {
     if (!visible(name)) return;
     server.registerTool(
@@ -252,8 +278,10 @@ export function attach(server) {
     );
   }
   attachWindows(tool,desktop,safeEnv);
+  // Демо: На вход получает «description». Для работы обращается к «desktop». Ответ передаётся туда, откуда вызвали функцию.
   const approveLocal = (description) => desktop("approve", {}, description);
   const admin = adminHandlers({
+    // Демо: На вход получает «description». Для работы обращается к «desktop». Ответ передаётся туда, откуда вызвали функцию.
     approve: (description) => desktop("approve", {}, description),
     env: safeEnv,
   });
@@ -273,6 +301,7 @@ export function attach(server) {
       return result.content ? result : message(JSON.stringify(result));
     }, spec.readOnly);
   }
+  // Демо: На вход получает «raw». Для работы обращается к «test», «Error», «URL». Ответ передаётся туда, откуда вызвали функцию.
   async function openWebsite(raw) {
     if (typeof raw !== "string" || raw.length > 2048 || /[\x00-\x20\x7f]/.test(raw))
       throw Error("Invalid URL");
@@ -290,7 +319,9 @@ export function attach(server) {
       { env: safeEnv, windowsHide: true, timeout: 12000, stdio: "ignore" }
     );
     await new Promise((resolve, reject) => {
+      // Демо: Этот обработчик запускается, когда приходит событие «ошибка».
       child.once("error", reject);
+      // Демо: Этот обработчик запускается, когда приходит событие «закрытие соединения или потока». Для работы обращается к «Error». Ответ передаётся туда, откуда вызвали функцию.
       child.once("close", (code) => (code === 0 ? resolve() : reject(Error("Browser launch failed"))));
     });
     return message("Browser launch requested: " + url.href);

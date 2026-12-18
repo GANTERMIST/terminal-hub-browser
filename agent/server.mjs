@@ -1,3 +1,5 @@
+// Демо: Этот файл запускает местный сервер инструментов. «Местный» означает: он работает на ноутбуке, а не в облаке.
+// Демо: MCP — правила, по которым агент просит список инструментов, вызывает нужный и получает ответ.
 import { visible } from "../policy.mjs";
 import { attachDiagnostics } from "./diagnostics.mjs";
 import { execFile } from "node:child_process";
@@ -22,6 +24,8 @@ const env = Object.fromEntries(
     .map((key) => [key, process.env[key]])
 );
 
+// Демо: В каталог кладём понятное имя инструмента, его описание и функцию, которая собирает ответ.
+// Демо: Здесь подключаем простые проверки: например, узнать версию PowerShell или свободное место.
 function register(name, description, read) {
   if (!visible(name)) return;
   server.registerTool(
@@ -36,11 +40,13 @@ function register(name, description, read) {
   );
 }
 
+// Демо: На вход получает «file», «args». Для работы обращается к «execute». Ответ передаётся туда, откуда вызвали функцию.
 async function output(file, args) {
   const { stdout } = await execute(file, args, { env, windowsHide: true, timeout: 15000 });
   return stdout.trim();
 }
 
+// Демо: На вход получает «file», «args». Ответ передаётся туда, откуда вызвали функцию.
 function version(file, args) {
   let pending;
   let value;
@@ -60,17 +66,24 @@ function version(file, args) {
   };
 }
 
+// Демо: Добавляем инструмент «git_version» в каталог. Клиент сможет вызвать его по имени и передать нужные данные.
 register("git_version", "Показать установленную версию Git.", version(git, ["--version"]));
+// Демо: Добавляем инструмент «powershell_version» в каталог. Клиент сможет вызвать его по имени и передать нужные данные.
 register(
   "powershell_version",
   "Показать версию Windows PowerShell.",
   version(shell, [...flags, "$PSVersionTable.PSVersion.ToString()"])
 );
+// Демо: Добавляем инструмент «disk_free» в каталог. Клиент сможет вызвать его по имени и передать нужные данные.
 register("disk_free", "Показать свободное место на системном диске в байтах.", async () => {
   const disk = await statfs(parse(windows).root, { bigint: true });
   return (disk.bavail * disk.bsize).toString();
 });
 
+// Демо: Добавляем инструменты, которые умеет выполнять этот компьютер.
+// Демо: Команды действий и проверок подключаются из разных файлов.
 attach(server);
 attachDiagnostics(server);
+// Демо: Сервер читает запросы агента из стандартного ввода, а ответы пишет в стандартный вывод.
+// Демо: Это два потока обмена между программами на одном компьютере, а не запросы в интернет.
 await server.connect(new StdioServerTransport());

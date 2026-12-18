@@ -1,3 +1,4 @@
+# Демо: Фоновая оболочка мониторинга Windows: работает без отдельного консольного окна.
 import os
 from pathlib import Path
 import subprocess

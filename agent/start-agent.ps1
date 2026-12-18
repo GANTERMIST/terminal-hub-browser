@@ -1,3 +1,4 @@
+# Демо: Подготавливает запуск Windows-агента и передаёт управление основному процессу.
 param(
     [Parameter(Mandatory)][ValidatePattern('^[a-z][a-z0-9_]{0,30}$')][string]$Device,
     [string]$PythonPath, [string]$ProxyUrl, [switch]$Direct
@@ -29,6 +30,7 @@ try {
     if (Test-Path $tray) {
         Start-Process powershell.exe -WindowStyle Hidden -ArgumentList "-NoProfile -STA -File `"$tray`"" -ErrorAction SilentlyContinue
     }
+    # Демо: Передаём ключ устройства дочернему процессу Node.js через HUB_TOKEN.
     $env:HUB_TOKEN = ([BitConverter]::ToString($key)).Replace('-', '').ToLowerInvariant()
     [Array]::Clear($key, 0, $key.Length)
     if ((Test-Path -LiteralPath $log) -and (Get-Item -LiteralPath $log).Length -gt 524288) {

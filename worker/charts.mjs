@@ -1,3 +1,5 @@
+// Демо: Сервер собирает данные по минутам или другим отрезкам. График рисует их точками на шкале времени.
+// Демо: Задержка сети, число команд и время ожидания ответа показываются отдельно.
 import { range, localInput, duration } from "./range.mjs";
 const metrics = [
   ["Отклик"," мс","#ffb693"],
@@ -12,6 +14,7 @@ export const periods = {
   month:["30 д","Последние 30 дней","6 часов"],
 };
 
+// Демо: Готовим ряды по устройству: сеть, число команд и среднее время от постановки до ответа.
 export function chartData(row) {
   const now = row.sampledAt ?? Date.now();
   const interval = row.interval ?? 60000;
@@ -30,6 +33,7 @@ export function chartData(row) {
   return {start,interval,end:row.end??now,series};
 }
 
+// Демо: На вход получает «rows», «history», «escape», «chosen». Для работы обращается к «duration», «escape», «Object.entries». Ответ передаётся туда, откуда вызвали функцию.
 export function combined(rows, history, escape, chosen=range("hour")) {
   const data = rows.map(chartData);
   const {period,from,to,fixed}=chosen;
@@ -66,6 +70,7 @@ export function combined(rows, history, escape, chosen=range("hour")) {
   </section>`;
 }
 
+// Демо: Этот скрипт рисует график, показывает значения под курсором и меняет масштаб.
 export const plot = `
 let selected=0, cursor=null, last=60, drag=null, visibleRange=null;
 try { selected=Number(sessionStorage.getItem("hub-device")) || 0; } catch {}

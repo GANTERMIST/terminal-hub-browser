@@ -1,3 +1,5 @@
+// Демо: Задание — это номер, имя инструмента и данные для него.
+// Демо: Этот файл получает задание, вызывает нужный инструмент на ноутбуке и отправляет ответ в облако.
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -9,8 +11,10 @@ import { build, category, eventName } from "./monitor.mjs";
 import { failureSummary } from "./transport.mjs";
 import { createResultOutbox } from "./result-outbox.mjs";
 
+// Демо: На вход получает «post», «id». Ответ передаётся туда, откуда вызвали функцию.
 export function progressChannel(post, id) {
   let sending = false, closed = false, latest, acknowledged;
+  // Демо: Этот блок работы вызывается отдельно, без входных параметров. Для работы обращается к «post».
   async function drain() {
     sending = true;
     while (!closed && latest !== undefined) {
@@ -24,6 +28,7 @@ export function progressChannel(post, id) {
     sending = false;
   }
   return {
+    // Демо: На вход получает поля объекта. Для работы обращается к «drain».
     update({ message }) {
       if (closed || typeof message !== 'string') return;
       latest = message.slice(-2048);
@@ -33,6 +38,7 @@ export function progressChannel(post, id) {
   };
 }
 
+// Демо: На вход получает «post», «payload», «sleep». Для работы обращается к «post», «sleep», «Object.assign».
 export async function reportResult(post, payload, sleep = delay) {
   const delays = [1200, 2400, 4800, 9600];
   for (let attempt = 0; ; attempt++) {
@@ -50,15 +56,18 @@ export async function reportResult(post, payload, sleep = delay) {
   }
 }
 
+// Демо: На вход получает «error». Для работы обращается к «test». Ответ передаётся туда, откуда вызвали функцию.
 function outboxFailure(error) {
   const code = /^(?:OUTBOX|DPAPI)_[A-Z0-9_]{1,64}$/.test(error?.code ?? "") ? error.code : "unknown";
   return "code=" + code;
 }
 
+// Демо: На вход получает «post», «options». Для работы обращается к «Set», «createResultOutbox», «schedule». Ответ передаётся туда, откуда вызвали функцию.
 export function createJobRunner(post, options = {}) {
   const diagnostics = new Set(policy.diagnostics);
   const log = options.log ?? console.log;
   const outbox = options.outbox ?? createResultOutbox({
+    // Демо: На вход получает «id», «error». Для работы обращается к «log», «toISOString», «Date». Ответ передаётся туда, откуда вызвали функцию.
     onError: (id, error) => log(new Date().toISOString(), "Result outbox record unavailable", id, outboxFailure(error)),
   });
   const report = options.report ?? reportResult;
@@ -71,6 +80,7 @@ export function createJobRunner(post, options = {}) {
   // Повторно полученное задание с тем же UUID не должно запускать команду.
   // Через перезапуск сохраняются неподтверждённые ответы. Принятые хранит Worker.
   const completed = new Set();
+  // Демо: На вход получает «id». Для работы обращается к «completed.add», «completed.delete», «next».
   function remember(id) {
     completed.add(id);
     if (completed.size > 4096) completed.delete(completed.values().next().value);
@@ -82,9 +92,14 @@ export function createJobRunner(post, options = {}) {
   let admissionTail = Promise.resolve();
   let connecting;
   let flushing;
+  // Демо: Открываем связь с программой, которая умеет запускать инструменты на этом ноутбуке.
+  // Демо: Соединение можно использовать снова: не нужно запускать новую программу для каждой команды.
   async function connect() {
     const client = new Client({ name: "terminal-hub-agent", version: build });
     client.onclose = () => { connecting = undefined; };
+    // Демо: Запускаем местный сервер инструментов отдельным процессом.
+    // Демо: Агент пишет запросы в его стандартный ввод, а ответы читает из стандартного вывода.
+    // Демо: На этом участке интернет не нужен: обе программы работают на одном ноутбуке.
     await client.connect(new StdioClientTransport({
       command: process.execPath,
       args: [fileURLToPath(new URL("./server.mjs", import.meta.url))],
@@ -94,6 +109,8 @@ export function createJobRunner(post, options = {}) {
     return client;
   }
 
+  // Демо: Вход: номер задания, имя инструмента и данные для запуска.
+  // Демо: Выход: ответ инструмента. Например, для PowerShell это может быть строка «42».
   async function execute({ id, tool, args }) {
     if (!toolAllowed(tool, args) || !args || typeof args !== "object" || Array.isArray(args))
       throw new Error("Unknown tool");
@@ -108,6 +125,9 @@ export function createJobRunner(post, options = {}) {
     const progress = ['powershell_run', 'read_process_output'].includes(tool) ? progressChannel(post, id) : null;
     if (tool === 'read_process_output') timeout = (args.wait_ms ?? 0) + 45_000;
     try {
+      // Демо: Отправляем местному серверу имя инструмента и данные для него.
+      // Демо: Например, для powershell_run передаём команду Write-Output (6 * 7).
+      // Демо: Назад приходит результат инструмента, а не ещё одно задание.
       return await client.callTool(
         { name: tool, arguments: diagnostics.has(tool) ? args : { ...args, device: "local" } },
         undefined,
@@ -118,6 +138,8 @@ export function createJobRunner(post, options = {}) {
     }
   }
 
+  // Демо: Ищем на диске ответы, которые ещё не дошли до сервера.
+  // Демо: Отправляем ответы, а не повторяем работу, которая их создала.
   async function flushOutbox() {
     if (flushing) return flushing;
     if (permanentlyBlocked) return { delivered: new Set(), empty: false };
@@ -132,6 +154,7 @@ export function createJobRunner(post, options = {}) {
       }
       let complete = true;
       let next = 0;
+      // Демо: Этот блок работы вызывается отдельно, без входных параметров. Для работы обращается к «report», «delivered.add», «remember».
       async function sendNext() {
         while (complete && next < entries.length) {
           const entry = entries[next++];
@@ -139,6 +162,8 @@ export function createJobRunner(post, options = {}) {
             await report(post, entry.payload);
             delivered.add(entry.id);
             remember(entry.id);
+            // Демо: Удаляем ответ с диска только после подтверждения от сервера.
+            // Демо: До этого запись нужна, чтобы отправить готовый ответ ещё раз.
             try { await outbox.remove(entry.id); }
             catch (error) {
               complete = false;
@@ -168,6 +193,7 @@ export function createJobRunner(post, options = {}) {
     return flushing;
   }
 
+  // Демо: На вход получает «operation». Для работы обращается к «Promise». Ответ передаётся туда, откуда вызвали функцию.
   function withAdmissionLock(operation) {
     const previous = admissionTail;
     let release;
@@ -175,6 +201,7 @@ export function createJobRunner(post, options = {}) {
     return previous.then(operation).finally(release);
   }
 
+  // Демо: Этот блок работы вызывается отдельно, без входных параметров. Для работы обращается к «withAdmissionLock». Ответ передаётся туда, откуда вызвали функцию.
   async function canAccept() {
     if (!startupReady || permanentlyBlocked) return false;
     return withAdmissionLock(async () => {
@@ -186,6 +213,7 @@ export function createJobRunner(post, options = {}) {
     });
   }
 
+  // Демо: На вход получает «id». Для работы обращается к «withAdmissionLock», «log», «toISOString». Ответ передаётся туда, откуда вызвали функцию.
   async function reserve(id) {
     let attempt = 0;
     while (true) {
@@ -213,6 +241,7 @@ export function createJobRunner(post, options = {}) {
     }
   }
 
+  // Демо: На вход получает «payload», «job», «id». Для работы обращается к «outbox.put», «log», «toISOString».
   async function persist(payload, job, id) {
     let attempt = 0;
     while (true) {
@@ -233,6 +262,7 @@ export function createJobRunner(post, options = {}) {
   const ready = flushOutbox();
   void ready;
 
+  // Демо: На вход получает «job». Для работы обращается к «test», «id.toLowerCase», «reserve». Ответ передаётся туда, откуда вызвали функцию.
   async function run(job) {
     if (!job || typeof job.id !== "string" || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(job.id)) return false;
     const id = job.id;
@@ -257,6 +287,8 @@ export function createJobRunner(post, options = {}) {
           if (completed.has(key) || permanentlyBlocked) return false;
         }
       }
+      // Демо: Если ответ на этот номер уже лежит на диске, читаем готовый ответ.
+      // Демо: Повторяем отправку ответа, а PowerShell второй раз не запускаем.
       if (saved) {
         await flushOutbox();
         return false;
@@ -273,6 +305,9 @@ export function createJobRunner(post, options = {}) {
       }
 
       const payload = { id: job.id, result, executionMs: Date.now() - started };
+      // Демо: К номеру задания прикладываем результат и затраченное время.
+      // Демо: Сначала записываем ответ на диск, затем пробуем отправить его.
+      // Демо: Если связь пропадёт после записи, можно будет дослать этот же ответ.
       await persist(payload, job, id);
 
       // Пока Worker отвечал на предыдущую отправку, могли появиться новые записи.
@@ -303,6 +338,7 @@ export function createJobRunner(post, options = {}) {
   return run;
 }
 
+// Демо: На вход получает «job», «execute». Для работы обращается к «Object.hasOwn», «execute», «Number.isInteger». Ответ передаётся туда, откуда вызвали функцию.
 export async function withCapture(job, execute) {
   if (!Object.hasOwn(job.args, "capture_after_ms")) return execute(job);
   const { capture_after_ms: wait, ...args } = job.args;

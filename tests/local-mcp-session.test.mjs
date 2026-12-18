@@ -1,3 +1,4 @@
+// Демо: Проверяет сохранение состояния подключённого сервера между вызовами и завершение старого соединения.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import childProcess from "node:child_process";
@@ -34,26 +35,31 @@ process.env.LOCALAPPDATA = root;
 const { attach } = await import("../agent/actions.mjs");
 const directory = join(root, "TerminalHub");
 await mkdir(directory);
+// Демо: Этот обработчик вызывается при событии, которое регистрируем здесь. Для работы обращается к «rm».
 test.after(async () => {
   if (previous === undefined) delete process.env.LOCALAPPDATA;
   else process.env.LOCALAPPDATA = previous;
   await rm(root, {recursive:true, force:true});
 });
 
+// Демо: На вход получает «t». Для работы обращается к «writeFile», «configure», «syncBuiltinESMExports». Ответ передаётся туда, откуда вызвали функцию.
 async function setup(t) {
   const log = join(root, t.name.slice(0, 8) + ".log");
   await writeFile(log, "");
   const original = policy.localTools;
   policy.localTools = {node_repl:["next", "disconnect"]};
   const profile = { command:process.execPath, args:["-e", fixture, log], persistent:true };
+  // Демо: На вход получает «entry». Для работы обращается к «writeFile». Ответ передаётся туда, откуда вызвали функцию.
   const configure = entry => writeFile(join(directory, "local-mcp.json"), JSON.stringify({node_repl:entry}));
   await configure(profile);
   const response = {deny:false, approvals:[]};
   const { spawn, execFile } = childProcess;
+  // Демо: На вход получает «exe», «args», «options», «done». Для работы обращается к «done».
   childProcess.execFile = (exe, args, options, done) => {
     assert.match(args[1], /configured-mcp\.py$/);
     done(null, {stdout:'["node_repl"]'});
   };
+  // Демо: На вход получает «exe», «args», «options». Для работы обращается к «spawn», «assert.equal», «Object.assign». Ответ передаётся туда, откуда вызвали функцию.
   childProcess.spawn = (exe, args, options) => {
     if (exe === process.execPath) return spawn(exe, args, options);
     assert.equal(exe, "python.exe");
@@ -62,7 +68,9 @@ async function setup(t) {
       stdin:new PassThrough(), stdout:new PassThrough(), stderr:new PassThrough(),
     });
     let body = "";
+    // Демо: Этот обработчик запускается, когда приходит событие «новый кусок данных».
     child.stdin.on("data", part => { body += part; });
+    // Демо: Этот обработчик запускается, когда приходит событие «end». Для работы обращается к «child.stdout.end», «child.emit».
     child.stdin.on("end", () => {
       response.approvals.push(JSON.parse(body));
       child.stdout.end(JSON.stringify(response.deny ? {error:"Отказ консоли"} : {ok:true}));
@@ -73,6 +81,7 @@ async function setup(t) {
   syncBuiltinESMExports();
   const handlers = new Map();
   const server = {};
+  // Демо: Этот обработчик вызывается при событии, которое регистрируем здесь. Для работы обращается к «server.onclose», «Object.assign», «syncBuiltinESMExports».
   t.after(async () => {
     await server.onclose?.();
     Object.assign(childProcess, {spawn, execFile});
@@ -80,13 +89,16 @@ async function setup(t) {
     policy.localTools = original;
   });
   attach({server, registerTool:(name, spec, handler) => handlers.set(name, handler)});
+  // Демо: На вход получает «tool», «args». Ответ передаётся туда, откуда вызвали функцию.
   const call = async (tool="next", args={}) => (await handlers.get("call_local_mcp")({
     device:"local", source:"node_repl", tool, args, timeout_ms:5000,
   })).content[0].text;
+  // Демо: Этот блок работы вызывается отдельно, без входных параметров. Ответ передаётся туда, откуда вызвали функцию.
   const list = async () => JSON.parse((await handlers.get("list_local_mcp")({device:"local"})).content[0].text).node_repl;
   return {call, list, configure, profile, response, server, events:() => readFile(log, "utf8")};
 }
 
+// Демо: Проверка поведения «Состояние сохраняется, отказ консоли и ограничения действуют на каждый вызов». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test("Состояние сохраняется, отказ консоли и ограничения действуют на каждый вызов", async t => {
   const {call, response, events, server} = await setup(t);
   assert.deepEqual((await Promise.all([call(), call()])).sort(), ["1","2"]);
@@ -101,6 +113,7 @@ test("Состояние сохраняется, отказ консоли и о
   assert.equal(await events(), "start\nnext\nnext\nnext\nstop\n");
 });
 
+// Демо: Проверка поведения «Изменение профиля закрывает сеанс, обычный stdio начинает с нуля». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test("Изменение профиля закрывает сеанс, обычный stdio начинает с нуля", async t => {
   const {call, configure, profile, list, events} = await setup(t);
   assert.equal(await call(), "1");
@@ -112,6 +125,7 @@ test("Изменение профиля закрывает сеанс, обыч�
   assert.equal(await events(), "start\nnext\nstop\n".repeat(3));
 });
 
+// Демо: Проверка поведения «Разрыв соединения не повторяет команду, следующий запрос открывает новый сеанс». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test("Разрыв соединения не повторяет команду, следующий запрос открывает новый сеанс", async t => {
   const {call, events} = await setup(t);
   assert.equal(await call(), "1");
@@ -120,6 +134,7 @@ test("Разрыв соединения не повторяет команду, 
   assert.equal(await events(), "start\nnext\ndisconnect\nstart\nnext\n");
 });
 
+// Демо: Проверка поведения «Таймер простоя закрывает процесс через 30 минут после последнего ответа». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test("Таймер простоя закрывает процесс через 30 минут после последнего ответа", async t => {
   const {call, events} = await setup(t);
   const set = globalThis.setTimeout;
@@ -137,6 +152,7 @@ test("Таймер простоя закрывает процесс через 3
   assert.equal(await call(), "1");
 });
 
+// Демо: Проверка поведения «Каталог показывает режим без запуска сервера и раскрытия параметров». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test("Каталог показывает режим без запуска сервера и раскрытия параметров", async t => {
   const {list, events} = await setup(t);
   const path = join(directory, "approval-mode.json");

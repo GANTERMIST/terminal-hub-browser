@@ -1,3 +1,4 @@
+// Демо: Сопоставляет видимые в Terminal Hub файловые инструменты с действиями локального MCP.
 const pathArg = {
   type: "string",
   minLength: 1,

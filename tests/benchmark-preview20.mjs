@@ -1,3 +1,5 @@
+// Демо: Это замер внутри одного компьютера, а не проверка скорости интернета.
+// Демо: Если в реальной работе интернет добавляет задержку, она не появится в этом числе.
 // Локальный стенд Windows. Для файлов используются только данные из временного каталога.
 // В рабочую очередь AR и к опубликованному Worker обращений нет.
 import assert from "node:assert/strict";
@@ -22,7 +24,9 @@ const file = join(root, "sample.bin");
 const box = createResultOutbox({directory:join(root,"results")});
 const client = new Client({name:"terminal-hub-measure",version:"1.0.0"});
 const log = console.log;
+// Демо: На вход получает «n». Для работы обращается к «n.toFixed». Ответ передаётся туда, откуда вызвали функцию.
 const rounded = n => Number(n.toFixed(2));
+// Демо: На вход получает «count», «operation». Для работы обращается к «performance.now», «operation», «rounded». Ответ передаётся туда, откуда вызвали функцию.
 async function measure(count, operation) {
   const samples = [];
   for (let i = 0; i < count; i++) {
@@ -51,9 +55,11 @@ try {
     return {ok:true};
   }, {
     outbox:box, schedule:()=>({}),
+    // Демо: Этот блок работы вызывается отдельно, без входных параметров. Для работы обращается к «client.callTool». Ответ передаётся туда, откуда вызвали функцию.
     executeJob:()=>client.callTool({name:"git_version",arguments:{}}),
   });
   await run.ready;
+  // Демо: Этот блок работы вызывается отдельно, без входных параметров. Для работы обращается к «run», «randomUUID». Ответ передаётся туда, откуда вызвали функцию.
   const job = () => run({id:randomUUID(),tool:"git_version",args:{}});
   console.log=()=>{};
   metrics.cold_mcp_dpapi = await measure(1,job);
@@ -83,6 +89,7 @@ try {
   try {
     let pollSequence=0;
     const jobSession=randomUUID();
+    // Демо: На вход получает «activeJobIds». Для работы обращается к «h.poll». Ответ передаётся туда, откуда вызвали функцию.
     const poll = activeJobIds=>h.poll("ar",!!activeJobIds.length,1,{
       jobSession,pollSequence:++pollSequence,capacity:20,maxCapacity:20,
       activeJobIds,activeJobId:activeJobIds[0]??null,

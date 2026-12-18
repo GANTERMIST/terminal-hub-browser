@@ -1,3 +1,4 @@
+# Демо: Проверяет, как повторные записи объединяются и отображаются в локальной истории.
 """Проверки просмотра истории на синтетических журналах во временной папке."""
 import io
 import sys
@@ -16,12 +17,14 @@ STAMP = "2026-12-15T09:25:33.123Z"
 JOB = "12345678-1234-1234-1234-123456789abc"
 
 
+# Демо: На вход получает «name», «result». Возвращает ответ месту вызова.
 def event(name, result=None):
     suffix = f"finished {JOB} {result} elapsed_ms=200" if result else f"started {JOB}"
     return f"{STAMP} {name} {suffix}\r\n".encode()
 
 
 class HistoryTest(unittest.TestCase):
+    # Демо: Готовит начальное состояние для каждой отдельной проверки.
     def setUp(self):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -33,6 +36,7 @@ class HistoryTest(unittest.TestCase):
                            actions=["call_local_mcp", "resource_monitor", "list_local_mcp", "powershell_run"],
                            localTools={"codex": ["list_files", "file_info", "search_files", "write_file"]})
 
+    # Демо: Этот блок вызывается без входных данных. Внутри обращается к «deepcopy», «StringIO», «assertEqual». Возвращает ответ месту вызова.
     def render(self):
         original = deepcopy(self.policy)
         output = io.StringIO()
@@ -41,6 +45,7 @@ class HistoryTest(unittest.TestCase):
         self.assertEqual(self.policy, original)
         return output.getvalue()
 
+    # Демо: Готовим журнал с повторами и проверяем, что одинаковый инструмент показан в своей группе один раз.
     def test_groups_duplicates_and_read_only(self):
         self.log.write_bytes(b"\xef\xbb\xbf" + event("list_local_mcp") + event("uptime") +
                              event("powershell_run", "permission") + event("resource_monitor"))
@@ -60,6 +65,7 @@ class HistoryTest(unittest.TestCase):
         self.assertNotIn(JOB, output)
         self.assertNotIn(STAMP, output)
 
+    # Демо: Проверка «test_untrusted_lines_are_not_printed». Подставляет тестовые данные и сверяет ожидаемое поведение через «write_bytes», «render», «assertIn».
     def test_untrusted_lines_are_not_printed(self):
         self.log.write_bytes(event("uptime").rstrip() + b" secret\n" + b"\xff" + event("uptime") +
                              event("uptime", "secret") + event("uptime", "ok").replace(b"=200", b"=secret") +
@@ -72,6 +78,7 @@ class HistoryTest(unittest.TestCase):
             self.assertNotIn(forbidden, output)
         self.assertIn("Недоступных или неопределённых названий скрыто — 6", output)
 
+    # Демо: Проверка «test_removed_actions_are_hidden». Подставляет тестовые данные и сверяет ожидаемое поведение через «write_bytes», «render», «assertIn».
     def test_removed_actions_are_hidden(self):
         self.policy["actions"] = []
         self.log.write_bytes(event("call_local_mcp/codex/file_info") + event("resource_monitor") +
@@ -81,6 +88,7 @@ class HistoryTest(unittest.TestCase):
         self.assertNotIn("Можно запомнить", output)
         self.assertNotIn("Без повторного согласия", output)
 
+    # Демо: Проверка «test_profile_controls_labels». Подставляет тестовые данные и сверяет ожидаемое поведение через «write_bytes», «assertIn», «assertNotIn».
     def test_profile_controls_labels(self):
         self.log.write_bytes(event("resource_monitor") + event("call_local_mcp/codex/file_info"))
         self.policy["rememberWorkspace"] = True
@@ -94,6 +102,7 @@ class HistoryTest(unittest.TestCase):
         self.policy.pop("rememberMetadata")
         self.assertNotIn("для встроенной папки", self.render())
 
+    # Демо: Проверка «test_former_integrations_are_classified_by_current_policy». Подставляет тестовые данные и сверяет ожидаемое поведение через «write_bytes», «render», «assertIn».
     def test_former_integrations_are_classified_by_current_policy(self):
         name = "call_local_mcp/telegram/dialogs"
         self.log.write_bytes(event(name) + event(name + "_secret"))
@@ -105,6 +114,7 @@ class HistoryTest(unittest.TestCase):
         self.assertIn("зависит от режима консоли\n  " + name, output)
         self.assertNotIn("Недоступны в действующем профиле", output)
 
+    # Демо: Проверка «test_missing_files». Подставляет тестовые данные и сверяет ожидаемое поведение через «render», «assertIn», «assertEqual».
     def test_missing_files(self):
         output = self.render()
         self.assertIn("agent.log отсутствует", output)
@@ -112,10 +122,12 @@ class HistoryTest(unittest.TestCase):
         self.assertIn("Записей об инструментах нет", output)
         self.assertEqual(list(self.base.iterdir()), [])
 
+    # Демо: Проверка «test_locked_log_preserves_other_log». Подставляет тестовые данные и сверяет ожидаемое поведение через «write_bytes», «assertIn», «assertNotIn».
     def test_locked_log_preserves_other_log(self):
         self.old.write_bytes(event("uptime", "timeout").rstrip())
         original = Path.open
 
+        # Демо: На вход получает «path». Внутри обращается к «original», «PermissionError». Возвращает ответ месту вызова.
         def open_file(path, *args, **kwargs):
             if path == self.log:
                 raise PermissionError("secret")

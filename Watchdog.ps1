@@ -1,3 +1,4 @@
+# Демо: Следит за признаками зависания агента. Проверку связи и наличие текущей задачи учитывает до решения о перезапуске.
 param([switch]$Install,[switch]$Uninstall,[switch]$SelfTest)
 $ErrorActionPreference = 'Stop'
 $state = Join-Path $env:LOCALAPPDATA 'TerminalHub'
@@ -7,6 +8,7 @@ $watchName = 'Terminal Hub Watchdog'
 $stopFlag = Join-Path $state 'stopped.flag'
 $log = Join-Path $state 'watchdog.log'
 
+# Демо: Решает, нужен ли перезапуск, по последней отметке и признакам занятости или остановки.
 function Get-WatchdogDecision($Agent,$Console,$Age,$StartupAge,$Limit,$Stopped,$Paused,$Busy,$Unfinished) {
     if ($Stopped -or $Paused -or $Agent -eq 'Disabled' -or $Console -eq 'Disabled') { return 'disabled' }
     if ($Busy -or $Unfinished) { return 'busy' }
@@ -15,6 +17,7 @@ function Get-WatchdogDecision($Agent,$Console,$Age,$StartupAge,$Limit,$Stopped,$
     if ($Age -gt $Limit) { return 'heartbeat-stale' }
     return 'healthy'
 }
+# Демо: На вход получает «Message». Внутри обращается к «Test-Path», «Get-Item», «Move-Item».
 function Write-WatchLog($Message) {
     if ((Test-Path $log) -and (Get-Item $log).Length -gt 262144) {
         Move-Item $log "$log.old" -Force

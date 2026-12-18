@@ -1,3 +1,5 @@
+// Демо: Панель показывает, какие ноутбуки на связи и что происходило с задачами.
+// Демо: Она только показывает данные: реальные команды агент выполняет отдельно.
 import { scenery } from "./landscape.mjs";
 import { base, entrance, consoleStyle } from "./panel-style.mjs";
 import { plot, combined } from "./charts.mjs";
@@ -16,8 +18,10 @@ const headers = {
   "X-Robots-Tag": "noindex, nofollow",
   "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'",
 };
+// Демо: На вход получает «value». Ответ передаётся туда, откуда вызвали функцию.
 const escape = value => String(value).replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0) + ";");
 
+// Демо: Записывает cookie панели. При пустом идентификаторе просит браузер удалить cookie.
 function redirect(token = "") {
   return new Response(null, { status: 303, headers: {
     ...headers, Location: "/",
@@ -25,6 +29,7 @@ function redirect(token = "") {
   } });
 }
 
+// Демо: Браузер обновляет данные страницы сам. Когда приходит новое число, он меняет график без перезагрузки всей страницы.
 const refresh = `
 let query=location.search.slice(1)||"period=hour",queryChanged=false;
 const view = document.querySelector("#view");
@@ -118,6 +123,7 @@ ${plot}
 timer = setTimeout(update,15000);
 `;
 
+// Демо: На вход получает «content», «status», «live». Для работы обращается к «replaceAll», «crypto.randomUUID», «Response». Ответ передаётся туда, откуда вызвали функцию.
 function page(content, status = 200, live = false) {
   const nonce = crypto.randomUUID().replaceAll("-","");
   const responseHeaders = {...headers};
@@ -134,7 +140,9 @@ const brand = `<span class="brand" translate="no"><svg class="mark" aria-hidden=
   <rect width="40" height="40" rx="11" fill="currentColor"/>
   <path d="M10.5 13L18 20l-7.5 7M21 27h9" fill="none" stroke="#241b21" stroke-width="3.4" stroke-linejoin="round" stroke-linecap="round"/>
 </svg>Terminal Hub</span>`;
+// Демо: На вход получает «path». Ответ передаётся туда, откуда вызвали функцию.
 const icon = path => `<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"><path d="${path}"/></svg>`;
+// Демо: На вход получает «error». Для работы обращается к «page», «icon». Ответ передаётся туда, откуда вызвали функцию.
 function login(error = false) {
   return page(`<main><div class="scene">${scenery}${brand}</div>
     <section class="gate"><h1>Вход в панель</h1>
@@ -150,9 +158,12 @@ function login(error = false) {
     <small>${icon("M12 2l8 3v6c0 5-4 9-8 11-4-2-8-6-8-11V5zM8.5 12l2.5 2.5 5-5")}Сеанс действует 30 минут</small></section></main>`, error ? 401 : 200);
 }
 
+// Демо: На вход получает «rows». Ответ передаётся туда, откуда вызвали функцию.
 function overview(rows) {
   const online = rows.filter(r => r.online).length;
+  // Демо: На вход получает «value». Для работы обращается к «Number.isFinite», «toLocaleString», «Math.round». Ответ передаётся туда, откуда вызвали функцию.
   const ms = value => Number.isFinite(value) ? Math.round(value).toLocaleString("ru-RU") + " мс" : "—";
+  // Демо: На вход получает «value». Для работы обращается к «toLocaleString». Ответ передаётся туда, откуда вызвали функцию.
   const count = value => Number(value ?? 0).toLocaleString("ru-RU");
   return `<section class="overview">
     <div class="row"><h2>Устройства</h2><small>${online} из ${rows.length} на связи</small></div>
@@ -174,6 +185,7 @@ function overview(rows) {
   </section>`;
 }
 
+// Демо: На вход получает «req», «env». Для работы обращается к «URL», «Response», «env.HUB.idFromName». Ответ передаётся туда, откуда вызвали функцию.
 export async function panel(req, env) {
   const { pathname, origin } = new URL(req.url);
   const action = pathname === "/login" || pathname === "/logout";
@@ -183,17 +195,22 @@ export async function panel(req, env) {
     return new Response(null, {status:403, headers});
   if (req.method === "HEAD") return new Response(null, {headers});
   const store = env.HUB.get(env.HUB.idFromName("terminal-hub-panel-v1"));
+  // Демо: Используем отпечаток идентификатора сессии для поиска на сервере.
   const digest = token => hash("panel:" + env.OWNER_HASH + ":" + token);
   if (pathname === "/login") {
     if (!req.headers.get("content-type")?.startsWith("application/x-www-form-urlencoded") ||
         Number(req.headers.get("content-length")) > 256) return login(true);
     const key = new URLSearchParams(await req.text()).get("key");
     if (!await valid(key, env.OWNER_HASH)) return login(true);
+    // Демо: После входа панель выдаёт браузеру отдельный пропуск.
+    // Демо: Браузер приносит его при открытии панели, а сервер сверяет с сохранённым отпечатком.
+    // Демо: Этот пропуск не заменяет ключ компьютера или токен MCP.
     const token = crypto.randomUUID();
     await store.openPanel(await digest(token), Date.now() + ttl * 1000);
     return redirect(token);
   }
   const token = req.headers.get("Cookie")?.match(/(?:^|;\s*)__Host-hub=([a-f0-9-]{36})(?:;|$)/)?.[1];
+  // Демо: Выход удаляет сессию панели и cookie, не затрагивая остальные токены.
   if (pathname === "/logout") {
     if (token) await store.closePanel(await digest(token));
     return redirect();
@@ -205,6 +222,7 @@ export async function panel(req, env) {
   if (!params.has("period")) params.set("period", "hour");
   const chosen = range(params);
   const period=chosen.fixed?{from:chosen.from,to:chosen.to}:chosen.period;
+  // Демо: Статистику устройств и квоту аккаунта запрашиваем одновременно.
   const [rows, quotaInfo] = await Promise.all([
     hub(env).list(true,period,false),
     quota(env),

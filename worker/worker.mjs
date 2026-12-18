@@ -1,3 +1,5 @@
+// Демо: Worker — небольшая программа в облаке. Она принимает запросы от чата и ноутбуков.
+// Демо: На стороне Worker команда только оформляется как задание; сама команда выполняется на выбранном ноутбуке.
 import { json, hub } from "./http.mjs";
 import { execute, toolError } from "./commands.mjs";
 import { mcpHandler } from "./mcp.mjs";
@@ -10,15 +12,19 @@ export { TerminalHub } from "./queue.mjs";
 import { OAuthProvider } from "@cloudflare/workers-oauth-provider";
 import project from "../agent/project.json" with { type: "json" };
 
+// Демо: Извлекаем ключ из Authorization. Какой именно ключ допускается, решает обработчик маршрута.
 function bearer(req) {
   return req.headers.get("authorization")?.match(/^Bearer ([a-f0-9]{64})$/)?.[1] ?? "";
 }
+// Демо: На вход получает «v». Ответ передаётся туда, откуда вызвали функцию.
 const esc = (v) => String(v).replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt(0) + ";");
 const defaultHandler = {
+  // Демо: На вход получает «req», «env». Для работы обращается к «URL», «panel», «json». Ответ передаётся туда, откуда вызвали функцию.
   async fetch(req, env) {
     const path = new URL(req.url).pathname;
     if (["/", "/dashboard", "/usage", "/login", "/logout"].includes(path)) return panel(req, env);
     if (path === "/health") return json({ service: "terminal-hub", status: "ok" });
+    // Демо: Сверяем ключ с хешем выбранного устройства. До очереди доходят данные задачи, не ключ.
     if (["/agent/events","/agent/poll","/agent/finish","/agent/progress"].includes(path)) {
       if (req.method !== (path.endsWith("events")?"GET":"POST")) return json({ error: "method" }, 405);
       const id = req.headers.get("x-device");
@@ -37,10 +43,14 @@ const defaultHandler = {
       } catch {
         return json({ error: "invalid JSON" }, 400);
       }
+      // Демо: Ноутбук связывается с сервером по разным адресам: попросить работу, показать часть вывода или вернуть готовый ответ.
+      // Демо: Здесь сервер решает, какой обработчик очереди нужно вызвать.
       if (path.endsWith("progress")) return json({ok:await hub(env).progress(id,b.id,b.preview)});
       if (path.endsWith("poll")) return json({ job: await hub(env).poll(id, b.busy === true, b.admin,b) });
       return json({ ok: await hub(env).finish(id, b.id, b.result, b.executionMs) });
     }
+    // Демо: Ключ владельца нужен здесь, чтобы подтвердить право на отдельную проверку.
+    // Демо: У каждого компьютера свой ключ, и сюда он не подходит.
     if (path === "/owner-check" && req.method === "POST") {
       if (!(await valid(bearer(req), env.OWNER_HASH))) return json({ error: "unauthorized" }, 401);
       const b = await req.json();
@@ -87,6 +97,7 @@ const defaultHandler = {
           const d = await oauth.denyConsent(req, handle);
           return new Response(null, { status: 302, headers: d.headers });
         }
+        // Демо: Ключ владельца разрешает доступ клиенту, но не становится OAuth-токеном клиента.
         if (!(await valid(String(f.get("owner")), env.OWNER_HASH)))
           return new Response("Incorrect owner key. Restart authorization.", { status: 403 });
         const a = await oauth.approveConsent(req, handle);
@@ -118,6 +129,9 @@ export default new OAuthProvider({
   apiHandler: mcpHandler,
   defaultHandler,
   authorizeEndpoint: "/authorize",
+  // Демо: Клиент MCP получает свой пропуск для вызова инструментов.
+  // Демо: В запросах к /mcp он предъявляет токен доступа, а токен обновления использует, только чтобы получить новый токен доступа.
+  // Демо: Ключ владельца клиенту вместо токена не выдаётся.
   tokenEndpoint: "/oauth/token",
   clientRegistrationEndpoint: "/register",
   scopesSupported: ["mcp:access", "offline_access"],

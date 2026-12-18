@@ -27,20 +27,31 @@ Object.assign(labels, {
  file_write_chunk:"Запись блока файла",file_commit:"Завершение записи файла",file_close:"Закрытие передачи файла",
  start_process:"Запуск терминальной сессии",read_process_output:"Чтение вывода сессии",interact_with_process:"Ввод в сессию",list_sessions:"Список терминальных сессий",terminate_process:"Остановка терминальной сессии"
 });
+// Демо: На вход получает «s». Для работы обращается к «document.querySelector». Ответ передаётся туда, откуда вызвали функцию.
 const $=s=>document.querySelector(s);
+// Демо: На вход получает «tag», «text», «cls». Для работы обращается к «document.createElement». Ответ передаётся туда, откуда вызвали функцию.
 function el(tag,text="",cls=""){const e=document.createElement(tag);e.textContent=text;e.className=cls;return e}
+// Демо: На вход получает «text», «click». Для работы обращается к «el». Ответ передаётся туда, откуда вызвали функцию.
 function btn(text,click){const e=el("button",text,"btn");e.onclick=click;return e}
 let section="devices", model, saved, original, handle, revision, busy=false, raw=null, bad=new Set(), extra=new Map();
 const local=location.hostname==="127.0.0.1" && location.protocol==="http:";
+// Демо: Сессия локального редактора настроек. Это не токен облачного Worker.
 let token="";
 if(local){token=location.hash.slice(1)||sessionStorage.getItem("hub-session")||"";sessionStorage.setItem("hub-session",token);history.replaceState(null,"",location.pathname);}
+// Демо: На вход получает «text», «error». Для работы обращается к «$», «classList.toggle».
 function say(text,error=false){$("#message").textContent=text;$("#message").classList.toggle("err",error);}
+// Демо: Этот блок работы вызывается отдельно, без входных параметров. Ответ передаётся туда, откуда вызвали функцию.
 function changed(){return !!model&&(raw!==null||bad.size>0||JSON.stringify(model)!==JSON.stringify(saved))}
+// Демо: Этот блок работы вызывается отдельно, без входных параметров. Для работы обращается к «changed», «$».
 function buttons(){const dirty=changed();$("#save").disabled=busy||!dirty||bad.size>0;$("#undo").disabled=busy||!dirty;}
+// Демо: Этот блок работы вызывается отдельно, без входных параметров. Для работы обращается к «buttons», «say», «changed».
 function update(){buttons();say(bad.size?"Проверьте выделенные значения.":changed()?"Есть несохранённые изменения.":"Все изменения сохранены.",bad.size>0);}
+// Демо: На вход получает «v». Для работы обращается к «Array.isArray», «fail», «list». Ответ передаётся туда, откуда вызвали функцию.
 function validate(v){
+ // Демо: На вход получает «k». Для работы обращается к «Error».
  const fail=k=>{throw Error("Проверьте поле "+k+".")};
  if(!v || typeof v!=="object"||Array.isArray(v))fail("JSON");
+ // Демо: На вход получает «a», «k». Для работы обращается к «Array.isArray», «Set», «fail».
  const list=(a,k)=>{if(!Array.isArray(a)||a.some(x=>typeof x!=="string"||!x.trim())||new Set(a).size!==a.length)fail(k)};
  for(const k of listFields)list(v[k],k);
  if(!v.localTools||typeof v.localTools!=="object"||Array.isArray(v.localTools))fail("localTools");
@@ -51,10 +62,15 @@ function validate(v){
  for(const k of ["maxTextBytes","maxImageBytes","desktopAutoApproveMs"]){if(k==="desktopAutoApproveMs"&&v[k]===null)continue;if(!Number.isSafeInteger(v[k])||v[k]<0)fail(k)}
  return v;
 }
+// Демо: Этот блок работы вызывается отдельно, без входных параметров. Для работы обращается к «Object.entries», «Array.isArray», «track».
 function rememberOptions(){for(const [k,v] of Object.entries(model)){if(Array.isArray(v))track(k,v)}for(const [k,v] of Object.entries(model.localTools))track("localTools."+k,v)}
+// Демо: На вход получает «k», «vs». Для работы обращается к «Set», «add».
 function track(k,vs){if(!extra.has(k))extra.set(k,new Set());for(const v of vs)extra.get(k).add(v)}
+// Демо: На вход получает «method», «body». Для работы обращается к «fetch», «Error», «res.text». Ответ передаётся туда, откуда вызвали функцию.
 async function request(method,body){const res=await fetch("/policy",{method,headers:{Authorization:"Bearer "+token,...(body?{"Content-Type":"application/json"}:{})},body:body?JSON.stringify(body):undefined});if(!res.ok)throw Error(await res.text());return res.json()}
+// Демо: На вход получает «value». Для работы обращается к «validate», «structuredClone», «bad.clear».
 function load(value){model=validate(value);for(const field of listFields)catalog[field]??=[...model[field]];saved=structuredClone(model);raw=null;bad.clear();extra.clear();rememberOptions();render();buttons();say("Открыт permissions.json.")}
+// Демо: Этот блок работы вызывается отдельно, без входных параметров. Для работы обращается к «changed», «confirm», «request».
 async function openPolicy(){
  if(changed()&&!confirm("Отменить несохранённые правки и перечитать файл?"))return;
  try{if(local){const data=await request("GET");load(data.policy);revision=data.rev;}
@@ -64,7 +80,9 @@ async function openPolicy(){
  const bytes=await (await next.getFile()).text();load(JSON.parse(bytes.replace(/^\uFEFF/,"")));handle=next;original=bytes;}
  }catch(e){if(e.name!=="AbortError")say(e.message,true)}
 }
+// Демо: Этот блок работы вызывается отдельно, без входных параметров. Для работы обращается к «validate», «rememberOptions».
 function parseRaw(){if(raw!==null){model=validate(JSON.parse(raw));raw=null;rememberOptions()}}
+// Демо: Этот блок работы вызывается отдельно, без входных параметров. Для работы обращается к «parseRaw», «validate», «buttons».
 async function save(){
  try{parseRaw();validate(model);busy=true;buttons();$("#content").inert=true;$("#nav").inert=true;$("#open").disabled=true;
  if(local){const data=await request("PUT",{rev:revision,policy:model});revision=data.rev;}
@@ -73,20 +91,28 @@ async function save(){
  saved=structuredClone(model);render();say("Сохранено в permissions.json · "+new Date().toLocaleTimeString("ru-RU"));
  }catch(e){say(e.message,true)}finally{busy=false;$("#content").inert=false;$("#nav").inert=false;$("#open").disabled=false;buttons()}
 }
+// Демо: На вход получает «title». Для работы обращается к «el», «head.append», «box.append». Ответ передаётся туда, откуда вызвали функцию.
 function panel(title){const box=el("section","","panel"),head=el("div","","sectionHead");head.append(el("h2",title));box.append(head);$("#content").append(box);return box}
+// Демо: На вход получает «key», «title», «custom», «src». Для работы обращается к «panel», «el», «Set».
 function list(key,title,custom=false,src=null){
  const data=src===null?model:model.localTools, name=src===null?key:src, options=src===null?catalog[key]:catalog.localTools[src];
  const id=src===null?key:"localTools."+src, box=panel(title), grid=el("div","","grid"), count=el("small");
  const values=[...new Set([...(Array.isArray(options)?options:[]),...(extra.get(id)||[]),...data[name]])];
+ // Демо: Этот блок работы вызывается отдельно, без входных параметров. Ответ передаётся туда, откуда вызвали функцию.
  const refresh=()=>count.textContent=data[name].length+" из "+values.length;
  box.firstChild.append(count);refresh();box.append(grid);
  for(const v of values){const l=el("label","","choice"),c=el("input"),s=el("span");c.type="checkbox";c.checked=data[name].includes(v);s.textContent=Object.hasOwn(labels,v)?labels[v]:v;if(Object.hasOwn(labels,v))s.append(el("code",v));
+ // Демо: Этот блок работы вызывается отдельно, без входных параметров. Для работы обращается к «refresh», «update».
  c.onchange=()=>{if(c.checked)data[name].push(v);else data[name]=data[name].filter(x=>x!==v);refresh();update()};l.append(c,s);grid.append(l);}
  if(custom){const form=el("form","","add"),input=el("input","","field");input.placeholder="Новое значение";input.setAttribute("aria-label",title+" — новое значение");const add=el("button","Добавить","btn");form.append(input,add);form.onsubmit=e=>{e.preventDefault();const v=input.value.trim();if(!v)return;if(!data[name].includes(v))data[name].push(v);track(id,[v]);render();update()};box.append(form)}
 }
+// Демо: На вход получает «box», «title», «key». Для работы обращается к «el», «lab.append», «box.append».
 function toggle(box,title,key){const lab=el("label","","formrow");lab.append(el("span",title));const c=el("input","","switch");c.type="checkbox";c.checked=model[key];c.onchange=()=>{model[key]=c.checked;update()};lab.append(c);box.append(lab)}
+// Демо: На вход получает «box», «title», «key». Для работы обращается к «el», «l.append», «box.append».
 function number(box,title,key){const l=el("label","","formrow");l.append(el("span",title));const i=el("input","","num field");i.type="number";i.min="0";i.step="1";i.value=model[key];i.oninput=()=>{const v=i.valueAsNumber;const ok=i.validity.valid&&Number.isSafeInteger(v)&&v>=0;if(ok){model[key]=v;bad.delete(key)}else bad.add(key);i.setAttribute("aria-invalid",String(!ok));update()};l.append(i);box.append(l)}
+// Демо: На вход получает «id». Для работы обращается к «Error», «parseRaw», «render».
 function go(id){try{if(bad.size)throw Error("Сначала исправьте число или отмените правки.");parseRaw();section=id;render();window.scrollTo(0,0);buttons()}catch(e){say(e.message,true)}}
+// Демо: Этот блок работы вызывается отдельно, без входных параметров. Для работы обращается к «$», «content.replaceChildren», «nav.replaceChildren».
 function render(){
  const content=$("#content"),nav=$("#nav");content.replaceChildren();nav.replaceChildren();
  for(const [id,title]of sections){const b=btn(title,()=>go(id));b.className=id===section?"active":"";b.disabled=!model;if(id===section)b.setAttribute("aria-current","page");nav.append(b)}
@@ -106,7 +132,9 @@ function render(){
  const d=el("details","","help");d.append(el("summary","Когда изменения вступят в силу"));d.append(el("p","Сохранение записывает правила в permissions.json. После сохранения запустите «Применить настройки Terminal Hub.cmd». Он опубликует Worker и перезапустит агент и консоль на этом компьютере. На втором ноутбуке локальные настройки применяются отдельно."));content.append(d);
 }
 $("#open").onclick=openPolicy;$("#save").onclick=save;$("#undo").onclick=()=>{model=structuredClone(saved);bad.clear();raw=null;render();update()};
+// Демо: Этот обработчик запускается, когда приходит событие «beforeunload». Для работы обращается к «changed», «e.preventDefault».
 window.addEventListener("beforeunload",e=>{if(changed()){e.preventDefault();e.returnValue=""}});
+// Демо: Этот обработчик запускается, когда приходит событие «keydown». Для работы обращается к «e.preventDefault», «$», «save».
 window.addEventListener("keydown",e=>{if((e.ctrlKey||e.metaKey)&&e.code==="KeyS"){e.preventDefault();if(!$("#save").disabled)save()}});
 render();if(local){$("#open").textContent="Перечитать файл";openPolicy()}
 </script></body></html>

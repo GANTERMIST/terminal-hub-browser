@@ -1,9 +1,11 @@
-﻿param(
+﻿# Демо: Единая точка входа для запуска, перезапуска и просмотра состояния установленного клиента.
+param(
   [ValidateSet('Launch','Start','Restart','Stop','Status','Shortcut','Library')]
   [string]$Mode='Launch',
   [switch]$Watchdog
 )
 # Два компонента Windows, одна точка управления. Установщик подключает функции через Library.
+# Демо: На вход получает «Folder», «File». Внутри обращается к «Join-Path», «Get-CimInstance», «Invoke-CimMethod».
 function Get-HubChild($Folder,$File) {
   $pattern='^\s*(?:"[^"]+"|\S+)\s+(?:-[a-zA-Z]+\s+)*"?' + [regex]::Escape((Join-Path $Folder $File)) + '"?(?:\s|$)'
   $filter=if($File -eq 'hub-agent.mjs'){"Name='node.exe'"}else{"Name LIKE 'python%.exe'"}
@@ -14,6 +16,7 @@ function Get-HubChild($Folder,$File) {
   }
 }
 
+# Демо: На вход получает «Task», «Directories», «File». Внутри обращается к «Stop-ScheduledTask», «Where-Object», «Select-Object».
 function Stop-HubInstance($Task,[string[]]$Directories,[string]$File){
   if($Task -and $Task.State -eq 'Running'){Stop-ScheduledTask -InputObject $Task}
   foreach($folder in ($Directories | Where-Object {$_} | Select-Object -Unique)){
@@ -27,6 +30,7 @@ function Stop-HubInstance($Task,[string[]]$Directories,[string]$File){
   }
 }
 
+# Демо: После запуска ждёт свежую отметку от нужного агента и проверяет, что его консоль запущена.
 function Wait-HubReady($Device,$Since,$ConsoleName){
   $log=Join-Path $env:LOCALAPPDATA 'TerminalHub\agent.log'
   $pattern='^(\S+) Connected '+[regex]::Escape($Device)+'(?:\s|$)'
@@ -67,6 +71,7 @@ function Wait-HubReady($Device,$Since,$ConsoleName){
   throw "Нет подтверждения связи за 42 с. Проверьте сеть и консоль. $last Журнал: $log"
 }
 
+# Демо: На вход получает «Root». Внутри обращается к «Join-Path», «New-Object».
 function New-HubShortcut($Root){
   $desktop=[Environment]::GetFolderPath('DesktopDirectory')
   $path=Join-Path $desktop 'Terminal Hub - Запуск и перезапуск.lnk'

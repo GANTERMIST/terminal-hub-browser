@@ -1,3 +1,4 @@
+// Демо: Общие заготовки для тестов очереди: сценарии работают с изолированным тестовым состоянием.
 import { DatabaseSync } from 'node:sqlite';
 import { readFile } from 'node:fs/promises';
 const source = (await readFile(new URL('../worker/queue.mjs', import.meta.url),'utf8'))
@@ -8,12 +9,14 @@ const source = (await readFile(new URL('../worker/queue.mjs', import.meta.url),'
  .replace('"../admin-tools.mjs"', JSON.stringify(new URL('../admin-tools.mjs', import.meta.url).href));
 export const { TerminalHub } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
 
+// Демо: На вход получает «preload». Для работы обращается к «DatabaseSync», «preload», «TerminalHub». Ответ передаётся туда, откуда вызвали функцию.
 export function setup(preload) {
   const db = new DatabaseSync(':memory:');
   preload?.(db);
   const counts = { statements: 0, rows: 0 };
   const storage = {
     sql: {
+      // Демо: На вход получает «query», «args». Для работы обращается к «db.prepare», «test», «statement.run». Ответ передаётся туда, откуда вызвали функцию.
       exec(query, ...args) {
         counts.statements++;
         const statement = db.prepare(query);
@@ -23,6 +26,7 @@ export function setup(preload) {
         return rows;
       },
     },
+    // Демо: На вход получает «operation». Для работы обращается к «db.exec», «operation». Ответ передаётся туда, откуда вызвали функцию.
     transactionSync(operation) {
       db.exec('BEGIN');
       try {

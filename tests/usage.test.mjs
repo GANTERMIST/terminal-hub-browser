@@ -1,7 +1,9 @@
+// Демо: Проверяет расчёт квоты и поведение прогноза при недостаточных или устаревших данных.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { quota, quotaForecast } from "../worker/usage.mjs";
 
+// Демо: Проверка поведения «quota forecast uses recent same-day samples and projects to the UTC reset». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test("quota forecast uses recent same-day samples and projects to the UTC reset", async () => {
   const now = new Date("2026-12-16T12:00:00.000Z");
   const sample = {
@@ -17,6 +19,7 @@ test("quota forecast uses recent same-day samples and projects to the UTC reset"
   assert.doesNotMatch(html,/warn\\">Прогноз/);
 });
 
+// Демо: Проверка поведения «quota forecast stays unknown for short, stale, reset or future samples». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test("quota forecast stays unknown for short, stale, reset or future samples", () => {
   const now = new Date("2026-12-16T12:00:00.000Z");
   const sample = {at:now.toISOString(),used:50,history:[{at:(now.getTime()-10*60000)/1000,used:40}]};

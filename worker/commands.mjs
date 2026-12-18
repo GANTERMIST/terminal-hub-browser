@@ -1,3 +1,5 @@
+// Демо: Этот файл — диспетчер. Он решает, можно ли ответить в облаке или нужно поручить работу ноутбуку.
+// Демо: Если нужен ноутбук, сохраняет задание и выбирает, ждать ли результат прямо сейчас.
 import { appCheckArgs } from "./app-check.mjs";
 import { hub } from "./http.mjs";
 import { devices, normalize } from "../devices.mjs";
@@ -7,7 +9,9 @@ import { policy, visible, toolAllowed, localAllowed } from "../policy.mjs";
 import { codexTools } from "./codex-tools.mjs";
 import project from "../agent/project.json" with { type: "json" };
 
+// Демо: На вход получает «value». Ответ передаётся туда, откуда вызвали функцию.
 const text = (value) => ({ content: [{ type: "text", text: JSON.stringify(value) }] });
+// Демо: Получаем имя инструмента и его данные. Подготавливаем задание именно для выбранного компьютера.
 async function submit(env, name, args) {
   if (name === "app_check") {
     if (!visible(name)) throw Error("Tool disabled");
@@ -35,11 +39,15 @@ async function submit(env, name, args) {
   const h = hub(env);
   const spec = Object.hasOwn(codexTools, name) ? codexTools[name] : undefined;
   const catalog = name === "codex_tools";
+  // Демо: Отдельно различаем получение списка локальных инструментов и вызов конкретного инструмента.
   const jobName = catalog ? "list_local_mcp" : spec ? "call_local_mcp" : name;
   const jobArgs = spec ? { source: "codex", tool: spec.tool, args: params } : params;
+  // Демо: Компьютер и инструмент уже выбраны. Сохраняем задание для этого компьютера.
+  // Демо: Очередь возвращает уникальный номер, по которому потом найдём результат.
   const id = await h.queue(target, jobName, jobArgs);
   return { h, id, catalog };
 }
+// Демо: На вход получает «env», «name», «args». Для работы обращается к «visible», «Error», «text». Ответ передаётся туда, откуда вызвали функцию.
 export async function execute(env, name, args) {
   if (!visible(name)) throw Error("Tool disabled");
   if (name === "file_transfer")
@@ -51,6 +59,8 @@ export async function execute(env, name, args) {
       }),
     );
   if (name === "list_devices" || name === "agent_status") return text(await hub(env).list());
+  // Демо: Долгую команду можно отправить и не держать запрос открытым.
+  // Демо: Клиент сразу получит номер задания, а результат проверит отдельно через job_status.
   if (name === "job_submit") {
     if (
       !args ||
@@ -84,6 +94,8 @@ export async function execute(env, name, args) {
   }
   const { h, id, catalog } = await submit(env, name, args);
   try {
+    // Демо: При обычном вызове ждём готовый ответ прямо в этом запросе.
+    // Демо: Если срок ожидания вышел, проверяем последнее состояние задания по номеру, а не запускаем новую команду.
     const waited = await h.waitResult(id);
     const current = waited ? null : await h.status(id);
     const r = waited ?? current?.result;
@@ -112,6 +124,7 @@ export async function execute(env, name, args) {
     throw e;
   }
 }
+// Демо: На вход получает «e». Ответ передаётся туда, откуда вызвали функцию.
 export const toolError = (e) => ({
   isError: true,
   content: [{ type: "text", text: String(e.message ?? e).slice(0, 500) }],

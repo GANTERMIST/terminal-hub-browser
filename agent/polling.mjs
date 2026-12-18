@@ -1,3 +1,5 @@
+// Демо: Агент — это программа на ноутбуке, которая ждёт работу от сервера.
+// Демо: Он сам спрашивает: есть ли для меня задание? Если работы нет, он ждёт и спрашивает снова.
 import { randomUUID } from "node:crypto";
 import { cpus, freemem, totalmem } from "node:os";
 import { ADMIN_PROTOCOL } from "../admin-tools.mjs";
@@ -11,6 +13,7 @@ const MAX_CAPACITY = Number.isSafeInteger(project.maxParallelJobs)
   ? Math.max(1, Math.min(20, project.maxParallelJobs))
   : LEGACY_CAPACITY;
 
+// Демо: На вход получает «job», «current», «maximum». Для работы обращается к «Number.isSafeInteger». Ответ передаётся туда, откуда вызвали функцию.
 export function acceptCapacityGrant(job, current = LEGACY_CAPACITY, maximum = MAX_CAPACITY) {
   if (job?.parallel !== true || !Number.isSafeInteger(job.capacity) ||
       job.capacity < 1 || job.capacity > maximum || job.capacity > 20) return current;
@@ -18,6 +21,7 @@ export function acceptCapacityGrant(job, current = LEGACY_CAPACITY, maximum = MA
 }
 
 // Учитываем общую загрузку Windows, не передавая сведения о процессах на сервер.
+// Демо: Этот блок работы вызывается отдельно, без входных параметров. Ответ передаётся туда, откуда вызвали функцию.
 export function createResourceLimit({ cpuTimes = cpus, free = freemem, total = totalmem, now = Date.now } = {}) {
   let previous, sampledAt = -Infinity, scale = 1;
   return maximum => {
@@ -43,6 +47,7 @@ export function createResourceLimit({ cpuTimes = cpus, free = freemem, total = t
   };
 }
 
+// Демо: На вход получает «timing», «failures», «code», «random». Для работы обращается к «Math.min», «Math.round», «random». Ответ передаётся туда, откуда вызвали функцию.
 export function nextDelay(timing, failures, code, random = () => 1) {
   if (!failures) return timing.pollMs;
   if (failures === 1 && code === "UND_ERR_CONNECT_TIMEOUT") return 500;
@@ -50,6 +55,7 @@ export function nextDelay(timing, failures, code, random = () => 1) {
   return failures === 1 ? delay : Math.round(delay * (0.8 + 0.2 * random()));
 }
 
+// Демо: На вход получает поля объекта. Для работы обращается к «Number.isSafeInteger», «Error», «Set».
 export async function pollForever({
   device,
   post,
@@ -67,6 +73,7 @@ export async function pollForever({
   const active = new Set();
   let wireCapacity = LEGACY_CAPACITY;
   let capacity = Math.min(maximum, wireCapacity);
+  // Демо: Этот блок работы вызывается отдельно, без входных параметров. Для работы обращается к «next», «active.values». Ответ передаётся туда, откуда вызвали функцию.
   function occupancy() {
     return {busy:active.size > 0, activeJobId:active.values().next().value ?? null,
       activeJobIds:[...active], capacity};
@@ -97,6 +104,9 @@ export async function pollForever({
       }
       if (mayPoll) {
         const start = performance.now();
+        // Демо: Компьютер сам спрашивает сервер: есть ли для меня работа?
+        // Демо: В ответ приходит задание с номером, именем инструмента и данными для него.
+        // Демо: Если очередь пуста, агент ничего не запускает и проверяет её позже.
         const { job } = await post("/agent/poll", info);
         wireCapacity = acceptCapacityGrant(job, wireCapacity, maximum);
         capacity = Math.min(maximum, wireCapacity);
@@ -107,6 +117,9 @@ export async function pollForever({
         failures = 0;
         if (!info.paused && job && active.size < capacity && !active.has(job.id)
             && (!info.busy || job.parallel === true)) {
+          // Демо: Запоминаем номер задания, пока оно выполняется.
+          // Демо: Если этот же номер придёт ещё раз, не запускаем вторую копию.
+          // Демо: После завершения номер убирается из списка выполняемых.
           active.add(job.id);
           if (job.parallel && job.more !== false && active.size < Math.min(capacity,loadLimit)) events.wake?.();
           void Promise.resolve().then(() => run(job)).catch(() => {

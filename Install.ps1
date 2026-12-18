@@ -1,4 +1,5 @@
-﻿param(
+﻿# Демо: Подготавливает установленного агента для выбранного компьютера и проверяет, что после установки он выходит на связь.
+param(
     [ValidatePattern('^[a-z][a-z0-9_]{0,30}$')][string]$Device,
     [ValidatePattern('^https?://[a-zA-Z0-9.\-]+:[0-9]{1,5}$')][string]$ProxyUrl,
     [string]$PythonPath,
@@ -15,6 +16,7 @@ if (!$Device) {
     $Device = $registered[0]
 }
 if ($Device -cnotin $devices -or $Device -cnotmatch '^[a-z][a-z0-9_]{0,30}$') { throw 'Device not configured' }
+# Демо: Ищем существующую регистрацию устройства; новый ключ здесь не создаём.
 $keyPath = Join-Path $state "$Device.dpapi"
 $urlPath = Join-Path $state 'url.txt'
 if (!(Test-Path -LiteralPath $keyPath -PathType Leaf) -or !(Test-Path -LiteralPath $urlPath -PathType Leaf)) {

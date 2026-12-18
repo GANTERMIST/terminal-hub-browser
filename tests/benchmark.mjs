@@ -1,17 +1,23 @@
+// Демо: Повторяет тестовую операцию несколько раз и измеряет время. Подготовка и уборка отделены от измеряемого вызова.
 import assert from 'node:assert/strict';
 import { setup } from './queue-fixture.mjs';
 
 let { db, h: hub, counts } = setup();
 const session = crypto.randomUUID();
 let sequence = 0;
+// Демо: На вход получает «activeJobIds». Ответ передаётся туда, откуда вызвали функцию.
 const info = (activeJobIds = []) => ({ jobSession: session, pollSequence: ++sequence, capacity: 4, activeJobIds,
   activeJobId: activeJobIds[0] ?? null, rttMs: 12 });
+// Демо: На вход получает «active». Для работы обращается к «hub.poll», «info». Ответ передаётся туда, откуда вызвали функцию.
 const poll = (active = []) => hub.poll('ar', active.length > 0, 1, info(active));
+// Демо: Этот блок работы вызывается отдельно, без входных параметров. Для работы обращается к «hub.queue». Ответ передаётся туда, откуда вызвали функцию.
 const submit = () => hub.queue('ar', 'git_version', {});
 const result = { content: [{ type: 'text', text: 'OK' }] };
 let now = Date.UTC(2026, 11, 14, 6, 59, 30);
+// Демо: Этот блок работы вызывается отдельно, без входных параметров. Ответ передаётся туда, откуда вызвали функцию.
 Date.now = () => now;
 
+// Демо: На вход получает «name», «iterations», «operation», «cleanup». Для работы обращается к «Math.min», «operation», «cleanup».
 async function measure(name, iterations, operation, cleanup) {
   for (let index = 0; index < Math.min(40, iterations); index++) {
     const value = await operation();
@@ -26,6 +32,7 @@ async function measure(name, iterations, operation, cleanup) {
     cleanup?.(value);
   }
   samples.sort((left, right) => left - right);
+  // Демо: На вход получает «fraction». Для работы обращается к «samples.toFixed», «Math.ceil». Ответ передаётся туда, откуда вызвали функцию.
   const percentile = fraction => samples[Math.ceil(iterations * fraction) - 1].toFixed(4);
   console.log(name, iterations, 'p50/p95/p99 ms', percentile(.5), percentile(.95), percentile(.99),
     'SQL/op', counts.statements / iterations, 'returned rows/op', counts.rows / iterations);
@@ -95,6 +102,7 @@ db.close();
 for (const concurrency of [1, 4, 16, 64]) {
   const { h:server, db:database } = setup();
   const devices = ['ar','al13'];
+  // Демо: На вход получает «device», «active». Для работы обращается к «server.poll», «info». Ответ передаётся туда, откуда вызвали функцию.
   const report = (device, active) => server.poll(device, !!active.length, 1, info(active));
   for (const device of devices) await report(device, []);
   let accepted = 0, rejected = 0, peak = 0;

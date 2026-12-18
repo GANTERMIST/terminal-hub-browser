@@ -1,3 +1,4 @@
+# Демо: Окно подтверждений принимает запросы от агента и возвращает решение. Сама команда выполняется в другом процессе.
 """Local confirmation console with configurable desktop approval and manual admin approval."""
 import ctypes
 from ctypes import wintypes
@@ -32,6 +33,7 @@ menu = False
 selection = 0
 
 
+# Демо: На вход получает «data». Внутри обращается к «loads», «all», «set». Возвращает ответ месту вызова.
 def metadata_valid(data):
     if not isinstance(data, dict) or set(data) != {"tool", "preview"}:
         return False
@@ -55,6 +57,7 @@ def metadata_valid(data):
         for part in re.split(r"[\\/]", path))
 
 
+# Демо: Этот блок вызывается без входных данных. Внутри обращается к «read_bytes», «loads», «show_history».
 def history():
     try:
         folder = Path(__file__).resolve().parent
@@ -79,9 +82,11 @@ _USER32.GetWindowTextW.restype = ctypes.c_int
 _USER32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
 _USER32.GetClassNameW.restype = ctypes.c_int
 
+# Демо: Этот блок вызывается без входных данных. Внутри обращается к «GetForegroundWindow». Возвращает ответ месту вызова.
 def foreground_window():
     return int(_USER32.GetForegroundWindow() or 0)
 
+# Демо: На вход получает «hwnd». Внутри обращается к «create_unicode_buffer», «GetWindowTextW», «GetClassNameW». Возвращает ответ месту вызова.
 def is_confirmation_window(hwnd):
     if not hwnd:
         return False
@@ -93,6 +98,7 @@ def is_confirmation_window(hwnd):
     return (kind.value.lower() in ("consolewindowclass", "cascadia_hosting_window_class")
             and t.startswith(("terminal hub - local confirmations", "terminal hub - confirmation")))
 
+# Демо: На вход получает «target». Внутри обращается к «foreground_window», «SetForegroundWindow», «sleep». Возвращает ответ месту вызова.
 def restore_after_explicit_confirmation(target):
     current = foreground_window()
     if current == target:
@@ -109,6 +115,7 @@ def restore_after_explicit_confirmation(target):
     return False
 
 
+# Демо: Отдельный локальный ключ для связи с консолью по каналу Windows. В облачные запросы он не попадает.
 def read_key(create=False):
     if create:
         BASE.mkdir(parents=True, exist_ok=True)
@@ -123,10 +130,12 @@ def read_key(create=False):
     return value
 
 
+# Демо: Этот блок вызывается без входных данных. Внутри обращается к «WaitNamedPipeW», «c_wchar_p». Возвращает ответ месту вызова.
 def available():
     return bool(ctypes.windll.kernel32.WaitNamedPipeW(ctypes.c_wchar_p(PIPE), 200))
 
 
+# Демо: На вход получает «description», «target», «manual», «scope», «metadata». Внутри обращается к «monotonic», «available», «Client». Возвращает ответ месту вызова.
 def confirm(description, target=None, manual=False, *, scope=None, metadata=None):
     if not isinstance(description, str) or not description or len(description) > 9000:
         return False
@@ -151,6 +160,7 @@ def confirm(description, target=None, manual=False, *, scope=None, metadata=None
         return False
 
 
+# Демо: На вход получает «req». Внутри обращается к «monotonic», «add», «isfinite». Возвращает ответ месту вызова.
 def request_valid(req):
     try:
         if not isinstance(req, dict):
@@ -186,10 +196,12 @@ def request_valid(req):
         return False
 
 
+# Демо: На вход получает «s». Внутри обращается к «join», «isprintable», «ord». Возвращает ответ месту вызова.
 def safe_text(s):
     return "".join(c if c.isprintable() else ("\\u%04x" % ord(c)) for c in s)
 
 
+# Демо: Принимает запросы от агента по местному каналу и передаёт их в очередь консоли.
 def serve(listener, requests):
     while True:
         try:
@@ -217,11 +229,13 @@ def serve(listener, requests):
             print("Local IPC error:", type(e).__name__, flush=True)
 
 
+# Демо: Этот блок вызывается без входных данных. Внутри обращается к «kbhit», «getwch».
 def clear_keys():
     while msvcrt.kbhit():
         msvcrt.getwch()
 
 
+# Демо: Этот блок вызывается без входных данных. Внутри обращается к «getwch». Возвращает ответ месту вызова.
 def read_keypress():
     key = msvcrt.getwch()
     if key in ("\x00", "\xe0"):
@@ -236,6 +250,7 @@ class Panel:
         self.size = None
         self.rows = 0
 
+    # Демо: Этот блок вызывается без входных данных. Внутри обращается к «HANDLE», «DWORD», «get_osfhandle».
     def enable(self):
         try:
             handle = wintypes.HANDLE(msvcrt.get_osfhandle(sys.stdout.fileno()))
@@ -246,11 +261,13 @@ class Panel:
         except (OSError, ValueError, AttributeError):
             self.vt = False
 
+    # Демо: Этот блок вызывается без входных данных. Внутри обращается к «dimensions».
     def clear(self):
         if self.rows and self.size == self.dimensions():
             print(f"\x1b[{self.rows}F" + "\x1b[2K\x1b[1E" * self.rows + f"\x1b[{self.rows}F", end="", flush=True)
         self.rows = 0
 
+    # Демо: Этот блок вызывается без входных данных. Внутри обращается к «get_terminal_size», «fileno». Возвращает ответ месту вызова.
     def dimensions(self):
         if self.vt:
             try:
@@ -258,6 +275,7 @@ class Panel:
             except (OSError, ValueError):
                 return None
 
+    # Демо: На вход получает «lines», «active». Внутри обращается к «clear», «dimensions», «sum».
     def draw(self, lines, active=None):
         self.clear()
         self.size = size = self.dimensions()
@@ -269,6 +287,7 @@ class Panel:
             lines[active] = "\x1b[7m" + lines[active] + "\x1b[0m"
         print("\n".join(lines), flush=True)
 
+    # Демо: На вход получает «heading», «options», «index», «back». Внутри обращается к «extend», «draw», «enumerate».
     def choices(self, heading, options, index, back="назад"):
         lines = [*heading, ""]
         active = len(lines) + index
@@ -280,6 +299,7 @@ class Panel:
 panel = Panel()
 
 
+# Демо: На вход получает «event». Внутри обращается к «open», «write», «strftime».
 def audit(event):
     try:
         with (BASE / "consent.log").open("a", encoding="utf-8") as stream:
@@ -288,6 +308,7 @@ def audit(event):
         print("Журнал подтверждений недоступен", flush=True)
 
 
+# Демо: Этот блок вызывается без входных данных. Внутри обращается к «loads», «open», «read». Возвращает ответ месту вызова.
 def load_mode():
     try:
         with MODE_FILE.open("rb") as stream:
@@ -305,6 +326,7 @@ def load_mode():
         return "manual"
 
 
+# Демо: На вход получает «value». Внутри обращается к «mkdir», «with_suffix», «ValueError».
 def save_mode(value):
     if value not in ("auto", "manual"):
         raise ValueError("Неизвестный режим подтверждений")
@@ -320,12 +342,14 @@ def save_mode(value):
         temp.unlink(missing_ok=True)
 
 
+# Демо: Этот блок вызывается без входных данных. Внутри обращается к «load_mode», «process_signals».
 def restore_mode():
     global approval_mode
     approval_mode = load_mode()
     process_signals()
 
 
+# Демо: На вход получает «value». Внутри обращается к «audit», «update_title», «ValueError». Возвращает ответ месту вызова.
 def set_mode(value):
     global approval_mode
     if value not in ("auto", "manual"):
@@ -343,11 +367,13 @@ def set_mode(value):
     return True
 
 
+# Демо: Этот блок вызывается без входных данных. Внутри обращается к «exists», «all», «GetAsyncKeyState». Возвращает ответ месту вызова.
 def revoked():
     return ((BASE / "revoke.flag").exists()
             or all(_USER32.GetAsyncKeyState(key) & 0x8000 for key in (0x11, 0x12, 0x78)))
 
 
+# Демо: Этот блок вызывается без входных данных. Внутри обращается к «close_menu», «set_mode», «unlink». Возвращает ответ месту вызова.
 def revoke_all():
     close_menu()
     saved = set_mode("manual")
@@ -360,6 +386,7 @@ def revoke_all():
     return saved
 
 
+# Демо: Этот блок вызывается без входных данных. Внутри обращается к «revoked», «revoke_all», «exists». Возвращает ответ месту вызова.
 def process_signals():
     if revoked():
         revoke_all()
@@ -374,31 +401,37 @@ def process_signals():
     return None
 
 
+# Демо: Этот блок вызывается без входных данных. Возвращает ответ месту вызова.
 def status_line():
     return "Автоподтверждение до ручного отключения" if approval_mode == "auto" else "Ручное подтверждение"
 
 
+# Демо: Этот блок вызывается без входных данных. Внутри обращается к «SetConsoleTitleW», «status_line».
 def update_title():
     ctypes.windll.kernel32.SetConsoleTitleW("Terminal Hub - local confirmations | " + status_line())
 
 
+# Демо: Этот блок вызывается без входных данных. Внутри обращается к «draw», «status_line».
 def idle():
     panel.draw(["", "  Terminal Hub · " + status_line(),
                 "  Enter — меню · 1 — ручной режим · 2 — авто · 3 — история",
                 "  Ctrl+Alt+F9 — отключить автоподтверждение."])
 
 
+# Демо: Этот блок вызывается без входных данных. Внутри обращается к «clear».
 def close_menu():
     global menu, selection
     panel.clear()
     menu, selection = False, 0
 
 
+# Демо: Этот блок вызывается без входных данных. Внутри обращается к «choices», «status_line».
 def draw_menu():
     panel.choices(["  Terminal Hub · " + status_line()],
                   ("Включить автоподтверждение", "Включить ручное подтверждение", "История инструментов"), selection)
 
 
+# Демо: Этот блок вызывается без входных данных. Внутри обращается к «process_signals», «kbhit», «clear_keys».
 def controls():
     global menu, selection
     if process_signals():
@@ -434,17 +467,20 @@ def controls():
                 idle()
 
 
+# Демо: На вход получает «req». Внутри обращается к «IsWindow», «is_confirmation_window». Возвращает ответ месту вызова.
 def target_valid(req):
     target = req.get("target")
     return target is None or bool(_USER32.IsWindow(target) and not is_confirmation_window(target))
 
 
+# Демо: На вход получает «req». Внутри обращается к «request_valid», «target_valid», «foreground_window». Возвращает ответ месту вызова.
 def auto_allowed(req):
     return (approval_mode == "auto" and request_valid(req) and not req["manual"]
             and target_valid(req)
             and (req.get("target") is None or foreground_window() == req["target"]))
 
 
+# Демо: На вход получает «item». Внутри обращается к «close_menu», «split», «clear».
 def ask(item):
     close_menu()
     req = item["request"]
@@ -510,6 +546,7 @@ def ask(item):
     print("РАЗРЕШЕНО" if item["accepted"] else "ОТКЛОНЕНО", flush=True)
 
 
+# Демо: Этот блок вызывается без входных данных. Внутри обращается к «CreateMutexW», «SetConsoleTitleW», «Queue».
 def main():
     if not sys.stdin.isatty():
         raise RuntimeError("An interactive local terminal is required")

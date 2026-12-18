@@ -2,14 +2,18 @@
 <style>body{background:#102e32;color:#e3fff6;font:16px/1.6 system-ui;margin:6vw auto;padding:0 6%;max-width:940px}h1{font-size:clamp(28px,6vw,56px);line-height:1.2}small{color:#75ebbe}main{background:white;color:#183d39;border-radius:20px;padding:24px}li{padding:10px 0;border-bottom:1px solid #ccc;overflow-wrap:anywhere}button{background:#82eac4;border:none;border-radius:8px;padding:12px;cursor:pointer}ul{padding:0;list-style:none}a{color:inherit}</style>
 <small>TERMINAL HUB / ЛОКАЛЬНАЯ ПАНЕЛЬ</small><h1 id="device">Проверяю связь…</h1><p id="status"></p><main><b>Последние задания</b><ul id="rows"></ul><button id="refresh">Обновить</button> <a href="/guide">Как это работает</a></main>
 <script>
+// Демо: Секрет локальной панели берём из фрагмента адреса и используем для запроса локального статуса.
 const session=location.hash.slice(1);history.replaceState(null,"",location.pathname);
+// Демо: На вход получает «id». Для работы обращается к «document.getElementById». Ответ передаётся туда, откуда вызвали функцию.
 const by=id=>document.getElementById(id);
 let timer, controller, denied=false, hidden=document.hidden;
+// Демо: Этот блок работы вызывается отдельно, без входных параметров. Для работы обращается к «by», «replaceChildren».
 function clearView(){
  by("device").textContent="Проверяю связь…";
  by("status").textContent="";
  by("rows").replaceChildren();
 }
+// Демо: Этот блок работы вызывается отдельно, без входных параметров. Для работы обращается к «clearTimeout», «AbortController», «setTimeout».
 async function update(){
  if(hidden||denied||controller)return;
  clearTimeout(timer);
@@ -35,13 +39,17 @@ try{
  controller=null;
  if(!hidden&&!denied)timer=setTimeout(update,5000);
 }}
+// Демо: На вход получает «hide». Для работы обращается к «clearTimeout», «controller.abort», «clearView».
 function visibility(hide){
  hidden=hide;
  if(hidden){clearTimeout(timer);controller?.abort();clearView();}
  else update();
 }
+// Демо: Этот обработчик запускается, когда приходит событие «visibilitychange». Для работы обращается к «visibility». Ответ передаётся туда, откуда вызвали функцию.
 document.addEventListener("visibilitychange",()=>visibility(document.hidden));
+// Демо: Этот обработчик запускается, когда приходит событие «pagehide». Для работы обращается к «visibility». Ответ передаётся туда, откуда вызвали функцию.
 window.addEventListener("pagehide",()=>visibility(true));
+// Демо: Этот обработчик запускается, когда приходит событие «pageshow». Для работы обращается к «visibility».
 window.addEventListener("pageshow",event=>{if(event.persisted)visibility(document.hidden)});
 by("refresh").onclick=update;update();
 </script></html>

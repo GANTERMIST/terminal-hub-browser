@@ -1,3 +1,5 @@
+// Демо: Большой файл передаётся небольшими кусками. Каждый кусок знает номер первого байта.
+// Демо: Получатель пишет их по порядку, затем проверяет, что принял нужное содержимое.
 import {CHUNK_BYTES,FILE_LIMIT,adminTools,validateValue} from "../admin-tools.mjs";
 import {devices} from "../devices.mjs";
 
@@ -14,6 +16,7 @@ export const transferSpec={
   annotations:{readOnlyHint:false,destructiveHint:true}
 };
 
+// Демо: На вход получает «args». Для работы обращается к «encode», «TextEncoder», «subarray». Ответ передаётся туда, откуда вызвали функцию.
 async function deterministicId(args){
   const data=new TextEncoder().encode(JSON.stringify([
     args.from,args.to,args.source,args.destination,args.sha256
@@ -25,6 +28,7 @@ async function deterministicId(args){
   return `${hex.slice(0,8)}-${hex.slice(8,12)}-${hex.slice(12,16)}-${hex.slice(16,20)}-${hex.slice(20)}`;
 }
 
+// Демо: На вход получает «args». Для работы обращается к «Array.isArray», «Error», «Object.hasOwn». Ответ передаётся туда, откуда вызвали функцию.
 function validate(args){
   if(!args||Array.isArray(args)||typeof args!=="object"||
     Object.keys(args).some(key=>!Object.hasOwn(transferSpec.inputSchema.properties,key)))
@@ -38,6 +42,7 @@ function validate(args){
   return args.transfer_id;
 }
 
+// Демо: На вход получает «value». Для работы обращается к «atob», «Uint8Array», «binary.charCodeAt». Ответ передаётся туда, откуда вызвали функцию.
 function base64Bytes(value){
   const binary=atob(value);
   const bytes=new Uint8Array(binary.length);
@@ -45,6 +50,7 @@ function base64Bytes(value){
   return bytes;
 }
 
+// Демо: На вход получает «bytes». Для работы обращается к «String.fromCharCode», «bytes.subarray», «btoa». Ответ передаётся туда, откуда вызвали функцию.
 function base64Text(bytes){
   let binary="";
   for(let index=0;index<bytes.length;index+=0x8000)
@@ -52,6 +58,7 @@ function base64Text(bytes){
   return btoa(binary);
 }
 
+// Демо: На вход получает «value», «expectedOffset», «size». Для работы обращается к «Error», «base64Bytes», «base64Text». Ответ передаётся туда, откуда вызвали функцию.
 function decodeChunk(value,expectedOffset,size){
   if(!value||value.offset!==expectedOffset||typeof value.data_base64!=="string")
     throw Error("Повреждён блок исходного файла.");
@@ -62,10 +69,12 @@ function decodeChunk(value,expectedOffset,size){
   return bytes;
 }
 
+// Демо: На вход получает «call», «device», «id». Для работы обращается к «call».
 async function closeTransfer(call,device,id){
   try{await call("file_close",{device,transfer_id:id});}catch{}
 }
 
+// Демо: На вход получает «args», «call». Для работы обращается к «validate», «deterministicId», «Error». Ответ передаётся туда, откуда вызвали функцию.
 export async function transfer(args,call){
   const requestedId=validate(args);
   const id=requestedId??await deterministicId(args);
@@ -94,6 +103,7 @@ export async function transfer(args,call){
       return {transfer_id:id,path:destination,size:input.size,sha256:input.sha256,resumed_from:input.size,complete:true};
     }
 
+    // Демо: Если часть файла уже принята, начинаем с первого недостающего байта, а не с начала.
     let offset=output.offset,bytesCopied=0;
     while(offset<input.size){
       const data=await call("file_read_chunk",{device:from,transfer_id:id,offset});
@@ -107,6 +117,7 @@ export async function transfer(args,call){
       offset=data.next_offset;
     }
 
+    // Демо: Последний вызов завершает запись на принимающем устройстве.
     const committed=await call("file_commit",{device:to,transfer_id:id});
     if(typeof committed.path!=="string"||committed.size!==input.size||committed.sha256!==input.sha256)
       throw Error("Принимающее устройство вернуло неверный результат проверки SHA-256.");

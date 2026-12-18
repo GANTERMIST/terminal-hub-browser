@@ -1,3 +1,4 @@
+// Демо: Хранит CSS панели для встраивания в страницу, которую возвращает Worker.
 export const base = `
   :root{color-scheme:dark;--bg:#101117;--panel:#191b24;--line:#303340;--text:#f6f6fa;--muted:#acafbf;--peach:#ffb693;--mint:#75dfc1}
   *{box-sizing:border-box}

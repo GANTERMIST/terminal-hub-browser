@@ -1,3 +1,5 @@
+// Демо: Это очередь заданий и их ответов. Она похожа на список заказов: новый заказ ждёт, его берут в работу, потом отмечают готовым.
+// Демо: Список хранится в SQLite — базе данных, которая остаётся у облачного сервера.
 import { DurableObject } from "cloudflare:workers";
 import { range, offset, minute } from "./range.mjs";
 
@@ -22,6 +24,7 @@ const FILE_CHUNK_TTL = 10 * 60_000;
 const independent = new Set(["git_version","powershell_version","disk_free","system_status","cpu_info",
   "memory_info","uptime","disk_usage","battery_status","network_status","display_info","connection_diagnostics",
   "list_local_mcp","powershell_run"]);
+// Демо: На вход получает «tool», «args». Для работы обращается к «SESSION_ID.test», «args.session_id.toLowerCase», «args.transfer_id.toLowerCase». Ответ передаётся туда, откуда вызвали функцию.
 function lane(tool,args) {
   if (independent.has(tool)) return "independent";
   if (["read_process_output","interact_with_process","terminate_process"].includes(tool))
@@ -36,12 +39,14 @@ function lane(tool,args) {
   return "exclusive";
 }
 // Для занятых сеансов и передач достаточно отпечатка UUID. Аргументы удаляются при выдаче.
+// Демо: На вход получает «tool», «args». Для работы обращается к «lane», «crypto.subtle.digest», «encode». Ответ передаётся туда, откуда вызвали функцию.
 async function scopeFor(tool, args) {
   const key = lane(tool, args);
   if (!key.startsWith("terminal:") && !key.startsWith("file:")) return null;
   const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
   return Array.from(new Uint8Array(hash), n => n.toString(16).padStart(2, "0")).join("");
 }
+// Демо: На вход получает «key», «others». Ответ передаётся туда, откуда вызвали функцию.
 function compatible(key,others) {
   return others.every(row=>{
     const other=row.scope ?? lane(row.tool,JSON.parse(row.args));
@@ -50,6 +55,7 @@ function compatible(key,others) {
 }
 
 export class TerminalHub extends DurableObject {
+  // Демо: На вход получает «ctx», «env». Для работы обращается к «Map», «this.sql.exec», «Array.from».
   constructor(ctx, env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
@@ -88,18 +94,22 @@ export class TerminalHub extends DurableObject {
     this.sql.exec("CREATE INDEX IF NOT EXISTS jobs_created ON jobs(created)");
     this.sql.exec("CREATE INDEX IF NOT EXISTS jobs_done_chunks_created ON jobs(created) WHERE tool='file_read_chunk' AND state='done'");
   }
+  // Демо: Сохраняем отпечаток браузерной сессии и время её истечения.
   openPanel(digest, expires) {
     this.sql.exec("DELETE FROM panel_sessions WHERE expires <= ?", Date.now());
     this.sql.exec("INSERT INTO panel_sessions VALUES (?, ?)", digest, expires);
   }
+  // Демо: Удаляем запись сессии панели при выходе.
   closePanel(digest) {
     this.sql.exec("DELETE FROM panel_sessions WHERE digest = ?", digest);
   }
+  // Демо: Проверяем, что сессия существует и не истекла.
   hasPanel(digest) {
     return Array.from(this.sql.exec(
       "SELECT 1 FROM panel_sessions WHERE digest = ? AND expires > ?", digest, Date.now()
     )).length === 1;
   }
+  // Демо: На вход получает «req». Для работы обращается к «toLowerCase», «Response», «Object.values». Ответ передаётся туда, откуда вызвали функцию.
   async fetch(req) {
     const id = req.headers.get("x-device");
     if (!devices.includes(id) || req.headers.get("Upgrade")?.toLowerCase() !== "websocket")
@@ -110,6 +120,7 @@ export class TerminalHub extends DurableObject {
     this.sql.exec("INSERT INTO connections VALUES (?,?)", id, Date.now());
     return new Response(null,{status:101,webSocket:client});
   }
+  // Демо: На вход получает «socket», «message». Для работы обращается к «this.ctx.getTags», «socket.close», «Number.isSafeInteger». Ответ передаётся туда, откуда вызвали функцию.
   async webSocketMessage(socket, message) {
     const [device] = this.ctx.getTags(socket);
     if (!devices.includes(device) || typeof message !== "string" || message.length > 950000)
@@ -127,6 +138,8 @@ export class TerminalHub extends DurableObject {
     } else return socket.close(1008, "Unsupported path");
     socket.send(JSON.stringify({seq, response}));
   }
+  // Демо: Складываем законченные задания в группы по времени, например по минутам.
+  // Демо: Из каждой группы получаем одну точку графика вместо длинного списка отдельных команд.
   #commandSummary(device, since, end, interval, size, indexOf) {
     const cached = this.commandHistory.get(device);
     if (cached && cached.since <= since && since <= cached.end && cached.oldest >= since &&
@@ -174,9 +187,11 @@ export class TerminalHub extends DurableObject {
       if (sample.execution == null || sample.total < sample.queued + sample.execution) bucket.known = false;
       else bucket.execution += sample.execution;
     }
+    // Демо: На вход получает «values». Для работы обращается к «Math.ceil». Ответ передаётся туда, откуда вызвали функцию.
     const percentile = values => values.sort((left,right) => left-right)[Math.ceil(values.length*0.95)-1] ?? null;
     const commands = buckets.map(bucket => {
       const count = bucket.totals.length;
+      // Демо: На вход получает «value». Для работы обращается к «Math.round». Ответ передаётся туда, откуда вызвали функцию.
       const mean = value => count ? Math.round(value/count) : null;
       return { count, avg:mean(bucket.sum), p95:percentile(bucket.totals), queue:mean(bucket.queue),
         execution:bucket.known ? mean(bucket.execution) : null,
@@ -192,9 +207,11 @@ export class TerminalHub extends DurableObject {
     this.commandHistory.set(device, { since, end, interval, oldest, summary });
     return summary;
   }
+  // Демо: Собираем по устройствам команды, задержки и переподключения для графиков.
   async dashboard(period="hour", includeConnections=true) {
     const now = Date.now();
     const {step:minutes,interval,from:since,to:end,first,start,size} = range(period,now);
+    // Демо: На вход получает «time». Для работы обращается к «Math.floor». Ответ передаётся туда, откуда вызвали функцию.
     const indexOf = time => Math.floor((time+offset*minute)/interval)-first;
     return (await this.list()).map(row => {
       const current = this.seen.get(row.device);
@@ -202,6 +219,7 @@ export class TerminalHub extends DurableObject {
       const network = Array(size).fill(null);
       const cacheKey = row.device + ":" + interval;
       const fromMinute=Math.floor(since/minute), toMinute=Math.ceil(end/minute)-1;
+      // Демо: На вход получает «from», «to». Для работы обращается к «Array.from», «this.sql.exec». Ответ передаётся туда, откуда вызвали функцию.
       const readNetwork = (from,to) => from>to?[]:Array.from(this.sql.exec(
         "SELECT CAST((minute + ?) / ? AS INTEGER) AS bucket, ROUND(AVG(rtt)) AS rtt FROM network_samples WHERE device=? AND minute BETWEEN ? AND ? GROUP BY bucket",
         offset,minutes,row.device,from,to
@@ -232,8 +250,10 @@ export class TerminalHub extends DurableObject {
       return {...data, links, reconnects, opens};
     });
   }
+  // Демо: На вход получает «socket», «code». Для работы обращается к «socket.close».
   webSocketClose(socket,code) { socket.close(1000); }
   webSocketError() {}
+  // Демо: На вход получает «device», «id», «preview». Для работы обращается к «Array.from», «this.sql.exec», «Date.now». Ответ передаётся туда, откуда вызвали функцию.
   progress(device,id,preview) {
     if(typeof preview!=="string" || preview.length>2048 || typeof id!=="string") return false;
     const row=Array.from(this.sql.exec("SELECT id FROM jobs WHERE device=? AND id=? AND state='claimed' AND tool IN ('powershell_run','read_process_output') AND created>?",device,id,Date.now()-EXECUTION_TTL))[0];
@@ -241,12 +261,14 @@ export class TerminalHub extends DurableObject {
     this.previews.set(id,{device,id,preview,at:Date.now()});
     return true;
   }
+  // Демо: На вход получает «id». Для работы обращается к «this.status». Ответ передаётся туда, откуда вызвали функцию.
   output(id) {
     const job=this.status(id);
     if(!job) return {state:"not_found"};
     const p=this.previews.get(id);
     return {state:job.state,preview:job.state==="claimed" && p?.id===id ? p.preview:null, result:job.result};
   }
+  // Демо: На вход получает «withSpeed», «period», «includeConnections». Для работы обращается к «this.dashboard», «Date.now», «Map». Ответ передаётся туда, откуда вызвали функцию.
   async list(withSpeed = false, period="hour", includeConnections=true) {
     if (withSpeed === true) return this.dashboard(period, includeConnections);
     const now = Date.now();
@@ -268,6 +290,7 @@ export class TerminalHub extends DurableObject {
       };
     });
   }
+  // Демо: На вход получает «id», «busy», «admin», «info», «ws». Для работы обращается к «Date.now», «this.ctx.storage.transactionSync», «this.commandHistory.clear». Ответ передаётся туда, откуда вызвали функцию.
   async poll(id, busy, admin, info={}, ws=false) {
     const now = Date.now();
     const cleanup = now - this.lastCleanup >= 60000;
@@ -342,6 +365,7 @@ export class TerminalHub extends DurableObject {
           now,
           state
         );
+      // Демо: На вход получает «snapshot», «since». Для работы обращается к «this.sql.exec».
       const saveOwner = (snapshot = null, since = null) => {
         this.sql.exec("INSERT OR REPLACE INTO claim_sessions VALUES (?,?,?,?,?)", id, session, sequence, snapshot, since);
         observation.owner = {session, sequence, snapshot, since};
@@ -372,6 +396,8 @@ export class TerminalHub extends DurableObject {
       } else if ((claims.length && (owner.snapshot != null || sequence != null)) || paused !== wasPaused) saveOwner();
       if (paused || malformed || (busy && (!parallel || active.length>=Math.min(reportedCapacity,availableCapacity)))) return null;
       const hint = parallel && info.queueHint === true;
+      // Демо: Когда агент просит работу, ищем самое старое ожидающее задание для его устройства.
+      // Демо: Смотрим ещё одну запись только для подсказки: есть ли что забрать следующим.
       const [j, next] = Array.from(
         this.sql.exec(
           "SELECT jobs.id,tool,args,created,scope FROM jobs LEFT JOIN job_scopes USING(id) WHERE device=? AND state='queued' AND created>? ORDER BY created,jobs.rowid LIMIT 2",
@@ -394,6 +420,8 @@ export class TerminalHub extends DurableObject {
       } else {
         this.sql.exec("UPDATE jobs SET state='claimed' WHERE id=?", j.id);
       }
+      // Демо: Задание уже помечено как взятое в работу.
+      // Демо: Записываем момент выдачи и время, которое оно провело в очереди.
       this.sql.exec("INSERT INTO timings VALUES (?,?,?,?,NULL,NULL)", j.id, id, now, Math.max(0, now-j.created));
       return { ...(parallel ? {parallel:true, ...(modernCapacity ? {capacity:agreed} : {})} : {}), ...(hint ? {more:!!next} : {}),
         id: j.id, tool: j.tool, args: JSON.parse(j.args) };
@@ -412,6 +440,8 @@ export class TerminalHub extends DurableObject {
     }
     return job;
   }
+  // Демо: Компьютер прислал номер задания и ответ. Сверяем номер с устройством, которому отдали работу.
+  // Демо: Так ответ одного ноутбука не попадёт в карточку задания другого.
   async finish(id, jobId, result, executionMs) {
     if (typeof jobId !== "string" || !Array.isArray(result?.content)) return false;
     const encoded = JSON.stringify(result);
@@ -426,6 +456,8 @@ export class TerminalHub extends DurableObject {
         )
       )[0];
       if (!j) return false;
+      // Демо: Сохраняем ответ и отмечаем задание законченным.
+      // Демо: Если тот же ответ придёт повторно, результат не заменяем. Считаем только повторную доставку.
       if (j.state === "claimed" || j.state === "uncertain") {
         this.sql.exec("UPDATE jobs SET state='done',result=? WHERE id=?", encoded, jobId);
         if (Object.hasOwn(adminTools, j.tool)) this.sql.exec("DELETE FROM job_scopes WHERE id=?", jobId);
@@ -449,6 +481,8 @@ export class TerminalHub extends DurableObject {
     }
     return !!previous;
   }
+  // Демо: Кладём в список работу для конкретного компьютера: имя инструмента, данные и новый номер.
+  // Демо: Сначала у неё состояние queued, то есть «ждёт, пока ноутбук заберёт».
   async queue(target, name, args) {
     if (!target) {
       const online = (await this.list()).filter((x) => x.online);
@@ -487,14 +521,18 @@ export class TerminalHub extends DurableObject {
       if (scope) this.sql.exec("INSERT INTO job_scopes VALUES (?,?)", id, scope);
       return id;
     });
+    // Демо: Посылаем ноутбуку короткое «есть работа». Саму команду в этот сигнал не кладём.
+    // Демо: Услышав сигнал, ноутбук самостоятельно запрашивает задание.
     for (const socket of this.ctx.getWebSockets?.(target) ?? []) {
       try { socket.send("ready"); } catch { /* poll fallback */ }
     }
     return queued;
   }
+  // Демо: На вход получает «id». Для работы обращается к «this.status». Ответ передаётся туда, откуда вызвали функцию.
   result(id) {
     return this.status(id)?.result ?? null;
   }
+  // Демо: На вход получает «id». Для работы обращается к «this.status», «Promise». Ответ передаётся туда, откуда вызвали функцию.
   async waitResult(id) {
     const job = this.status(id);
     if (!job || !['queued','claimed'].includes(job.state)) return job?.result ?? null;
@@ -503,17 +541,21 @@ export class TerminalHub extends DurableObject {
       this.waiters.set(id, listeners);
       const deadline = Date.now() + project.timing.waitMs;
       let timer;
+      // Демо: Этот блок работы вызывается отдельно, без входных параметров. Для работы обращается к «listeners.delete», «this.waiters.delete».
       const remove = () => {
         listeners.delete(done);
         if (!listeners.size) this.waiters.delete(id);
       };
+      // Демо: Этот блок работы вызывается отдельно, без входных параметров. Для работы обращается к «remove».
       const timeout = () => { remove(); resolve(null); };
+      // Демо: На вход получает «value». Для работы обращается к «clearTimeout».
       const done = value => {
         clearTimeout(timer);
         resolve(value);
       };
       listeners.add(done);
       if (job.state === 'queued') {
+        // Демо: Этот блок работы вызывается отдельно, без входных параметров. Для работы обращается к «this.status», «remove», «this.settle». Ответ передаётся туда, откуда вызвали функцию.
         const check = () => {
           let current;
           try { current = this.status(id); }
@@ -526,12 +568,14 @@ export class TerminalHub extends DurableObject {
       } else timer = setTimeout(timeout, project.timing.waitMs);
     });
   }
+  // Демо: На вход получает «id», «value». Для работы обращается к «this.waiters.delete», «done».
   #settle(id, value) {
     const listeners = this.waiters.get(id);
     if (!listeners) return;
     this.waiters.delete(id);
     for (const done of listeners) done(value);
   }
+  // Демо: На вход получает «now». Для работы обращается к «this.previews.delete», «this.sql.exec».
   expire(now) {
     for (const [device,p] of this.previews) if(now-p.at>EXECUTION_TTL) this.previews.delete(device);
     this.sql.exec(
@@ -540,6 +584,7 @@ export class TerminalHub extends DurableObject {
     );
     this.sql.exec("UPDATE jobs SET state='uncertain' WHERE state='claimed' AND created<=?", now - EXECUTION_TTL);
   }
+  // Демо: На вход получает «id». Для работы обращается к «Date.now», «Array.from», «this.sql.exec». Ответ передаётся туда, откуда вызвали функцию.
   status(id) {
     const now = Date.now();
     const row = Array.from(this.sql.exec(
@@ -564,6 +609,7 @@ export class TerminalHub extends DurableObject {
       state: row.state === "done" ? (result?.isError ? "failed" : "succeeded") : row.state,
       created: new Date(row.created).toISOString(), result };
   }
+  // Демо: На вход получает «id». Для работы обращается к «this.ctx.storage.transactionSync», «this.settle». Ответ передаётся туда, откуда вызвали функцию.
   async cancel(id) {
     const state = this.ctx.storage.transactionSync(() => {
       this.sql.exec("UPDATE jobs SET state=CASE WHEN created<=? THEN 'expired' ELSE 'cancelled' END,args='{}' WHERE id=? AND state='queued'", Date.now()-QUEUE_TTL, id);

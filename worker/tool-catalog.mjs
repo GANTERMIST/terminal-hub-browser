@@ -1,3 +1,5 @@
+// Демо: Каталог как меню: перечисляет инструменты и объясняет, какие данные нужны каждому.
+// Демо: Он сам не запускает ничего. Клиент читает список и затем вызывает выбранный инструмент.
 import {transferSpec} from "./transfer.mjs";
 import { codexTools } from "./codex-tools.mjs";
 import { adminTools, BASE64_LIMIT, validateValue } from "../admin-tools.mjs";
@@ -42,6 +44,7 @@ const dev = {
   enum: choices,
   description: "Select a laptop. Omit only when exactly one is online.",
 };
+// Демо: На вход получает «min», «max». Ответ передаётся туда, откуда вызвали функцию.
 const int = (min, max) => ({ type: "integer", minimum: min, maximum: max });
 const point = { x: int(0, 20000), y: int(0, 20000) };
 const extras = {
@@ -122,6 +125,7 @@ for (const [name, spec] of Object.entries(adminTools)) {
 }
 descriptions.powershell_run += " Каждый вызов требует отдельного согласия. Для проверки программ используй app_check. Для других проверок одной задачи объединяй связанные операции только чтения в один понятный скрипт. Изменения и запуск программ согласуй отдельно.";
 const jobId = { type: "string", pattern: "^[0-9a-f-]{36}$", minLength: 36, maxLength: 36 };
+// Демо: Этот список видит клиент MCP, когда узнаёт имена и параметры доступных инструментов.
 export const tools = [
   transferSpec,
   {name:"agent_status",description:"Online, paused, build and notifications per device",inputSchema:{type:"object",properties:{},additionalProperties:false},annotations:{readOnlyHint:true}},
@@ -160,6 +164,7 @@ export const tools = [
   })),
 ];
 
+// Демо: На вход получает «name», «args». Для работы обращается к «Object.hasOwn», «Array.isArray», «Error».
 export function validate(name, args) {
   if (!Object.hasOwn(descriptions, name) || !args || Array.isArray(args) || typeof args !== "object")
     throw Error("Invalid tool");

@@ -1,3 +1,4 @@
+// Демо: Предоставляет MCP-инструменты для файлов в выделенной папке. Обработчик получает имя файла или папки и возвращает результат операции.
 import { policy } from "../policy.mjs";
 import { spawn, execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -26,17 +27,23 @@ await access(exe);
 const env = { ...process.env, CODEX_HOME: profile };
 const run = promisify(execFile);
 
+// Демо: Отправляет локальной программе имя операции и данные; читает её JSON-ответ.
 async function rpc(method, params) {
   const child = spawn(exe, ["app-server", "--stdio"], { cwd: workspace, env, windowsHide: true, stdio: ["pipe","pipe","ignore"] });
   const lines = createInterface({ input: child.stdout });
+  // Демо: На вход получает «value». Для работы обращается к «child.stdin.write». Ответ передаётся туда, откуда вызвали функцию.
   const send = value => child.stdin.write(JSON.stringify(value) + "\n");
   let timer;
   try {
     return await new Promise((done, fail) => {
+      // Демо: Этот обработчик запускается, когда приходит событие «ошибка».
       child.once("error", fail);
+      // Демо: Этот обработчик запускается, когда приходит событие «ошибка».
       child.stdin.once("error", fail);
+      // Демо: Этот обработчик запускается, когда приходит событие «закрытие соединения или потока». Для работы обращается к «fail», «Error». Ответ передаётся туда, откуда вызвали функцию.
       child.once("close", code => fail(Error("Codex завершился с кодом " + code)));
       timer = setTimeout(() => fail(Error("Codex не ответил вовремя.")), 12000);
+      // Демо: Этот обработчик запускается, когда приходит событие «line». Для работы обращается к «Error», «send», «done».
       lines.on("line", line => {
         try {
           const msg = JSON.parse(line);
@@ -53,12 +60,14 @@ async function rpc(method, params) {
   } finally { clearTimeout(timer); lines.close(); child.stdin.end(); child.kill(); }
 }
 
+// Демо: Получает путь и проверяет, что он относится к рабочей папке. Для создания допускается ещё не существующий последний элемент.
 async function checked(name, allowMissing = false) {
   if (name === ".") return workspace;
   const parts = name.split(/[\\/]/);
   let path = workspace;
   for (const [i, part] of parts.entries()) {
     if (!/^[\p{L}\p{N}_-][\p{L}\p{N}_. -]{0,100}$/u.test(part) || /[. ]$/.test(part) ||
+        // Демо: Этот блок подготавливает условия проверки и сравнивает фактический результат с ожидаемым.
         /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(part)) throw Error("Нужен относительный путь рабочей папки.");
     path = join(path, part);
     try {
@@ -69,15 +78,18 @@ async function checked(name, allowMissing = false) {
   }
   return path;
 }
+// Демо: На вход получает «name», «limit». Для работы обращается к «checked», «lstat», «s.isFile». Ответ передаётся туда, откуда вызвали функцию.
 async function file(name, limit) {
   const path = await checked(name);
   const s = await lstat(path);
   if (!s.isFile() || s.size > limit) throw Error("Проверьте тип и размер файла.");
   return path;
 }
+// Демо: На вход получает «s». Ответ передаётся туда, откуда вызвали функцию.
 const text = s => ({ content: [{ type: "text", text: typeof s === "string" ? s : JSON.stringify(s) }] });
 const server = new McpServer({ name: "codex-workspace", version: "1.0.0" });
 const nameSchema = z.string().min(1).max(240).describe("Путь относительно Documents/Terminal Hub Workspace.");
+// Демо: На вход получает «name», «description», «inputSchema», «readOnlyHint», «handler». Для работы обращается к «server.registerTool».
 function tool(name, description, inputSchema, readOnlyHint, handler) {
   if (!policy.localTools.codex?.includes(name)) return;
   server.registerTool(name, { description, inputSchema, annotations: {readOnlyHint, openWorldHint: false} }, handler);

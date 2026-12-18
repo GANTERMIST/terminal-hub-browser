@@ -1,3 +1,4 @@
+// Демо: Локальный сервер интерфейса Terminal Hub. Не путать с облачным Worker: этот процесс обслуживает настройки и панель Windows.
 import {deviceRegistry} from "./devices.mjs";
 import http from "node:http";
 import {randomBytes,createHash} from "node:crypto";
@@ -8,11 +9,15 @@ import {spawn} from "node:child_process";
 const panel=process.argv.includes("--dashboard");
 const policy = fileURLToPath(new URL("./permissions.json", import.meta.url));
 const html = new URL("./permissions.html",import.meta.url);
+// Демо: При запуске придумываем пропуск для браузера. Он нужен, чтобы браузер мог обращаться к местному интерфейсу.
+// Демо: В облако этот пропуск не отправляется.
 const session = randomBytes(32).toString("hex");
+// Демо: На вход получает «bytes». Для работы обращается к «digest», «update», «createHash». Ответ передаётся туда, откуда вызвали функцию.
 const digest = bytes => createHash("sha256").update(bytes).digest("hex");
 let origin, lastRequest=Date.now();
 
 const server = http.createServer(async (req,res) => {
+  // Демо: На вход получает «status», «body», «type». Для работы обращается к «res.writeHead», «res.end».
   const send = (status, body, type="text/plain; charset=utf-8") => {
     res.writeHead(status,{"Content-Type":type,"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer","Content-Security-Policy":"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'"}); res.end(body);
   };
@@ -37,6 +42,7 @@ const server = http.createServer(async (req,res) => {
     let parts=[], size=0;
     for await (const part of req) {size+=part.length;if(size>512*1024)return send(413,"Файл слишком большой");parts.push(part);}
     const {policy:value,rev}=JSON.parse(Buffer.concat(parts).toString());
+    // Демо: На вход получает «list». Для работы обращается к «Array.isArray». Ответ передаётся туда, откуда вызвали функцию.
     const strings = list=>Array.isArray(list)&&list.every(i=>typeof i==="string"&&i.trim());
     const fields=["devices","diagnostics","actions","hubTools","ownerCheck","oauthRedirectHosts","blockedCommands","textFileExtensions"];
     if (!value || !fields.every(k=>strings(value[k])) || !value.localTools || typeof value.localTools!=="object" || Array.isArray(value.localTools)
@@ -65,4 +71,5 @@ server.listen(0,"127.0.0.1",()=>{
   if(process.argv.includes("--test-url")) console.log(url);
   else spawn("rundll32.exe",["url.dll,FileProtocolHandler",url],{windowsHide:true,stdio:"ignore"}).unref();
 });
+// Демо: Таймер повторяет этот блок через заданные промежутки. Для работы обращается к «Date.now», «server.close».
 setInterval(()=>{if(Date.now()-lastRequest>12*3600000) server.close();},60000).unref();

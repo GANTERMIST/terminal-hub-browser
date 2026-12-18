@@ -1,3 +1,4 @@
+// Демо: Описывает административные инструменты Windows: их названия, назначение и параметры. Само исполнение находится в agent/admin.mjs.
 // Shared contract for the Worker and the Windows MCP server.
 export const CHUNK_BYTES = 256 * 1024;
 export const BASE64_LIMIT = 4 * Math.ceil(CHUNK_BYTES / 3);
@@ -7,7 +8,9 @@ export const DEFAULT_TIMEOUT = 15_000;
 export const MAX_TIMEOUT = 600_000;
 export const ADMIN_PROTOCOL = 1;
 
+// Демо: На вход получает «maxLength», «pattern». Ответ передаётся туда, откуда вызвали функцию.
 const string = (maxLength, pattern) => ({ type: "string", minLength: 1, maxLength, ...(pattern && { pattern }) });
+// Демо: На вход получает «minimum», «maximum». Ответ передаётся туда, откуда вызвали функцию.
 const integer = (minimum, maximum) => ({ type: "integer", minimum, maximum });
 const path = string(2048);
 const id = string(36, "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$");
@@ -82,7 +85,9 @@ export const adminTools = {
   },
 };
 
+// Демо: На вход получает «schema», «value», «field». Для работы обращается к «Number.isInteger», «invalid», «test».
 export function validateValue(schema, value, field) {
+  // Демо: Этот блок работы вызывается отдельно, без входных параметров. Для работы обращается к «Error».
   const invalid = () => { throw Error("Invalid " + field); };
   switch (schema.type) {
     case "integer":

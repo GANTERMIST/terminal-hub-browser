@@ -1,3 +1,4 @@
+// Демо: Короткая проверка базовой работы локального клиента: помогает отловить поломки запуска и диагностики.
 import { visible } from "../policy.mjs";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";

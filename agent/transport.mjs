@@ -1,8 +1,11 @@
+// Демо: Здесь собрана отправка запросов в облако.
+// Демо: Если сервер не отвечает, этот файл отличает некоторые причины сбоя и ограничивает ожидание.
 import { Agent, EnvHttpProxyAgent, fetch } from "undici";
 import project from "./project.json" with { type: "json" };
 
 const safeCode = /^(?:UND_ERR_[A-Z_]{1,32}|E[A-Z0-9_]{1,40}|ERR_[A-Z0-9_]{1,64}|CERT_[A-Z0-9_]{1,48}|UNABLE_TO_[A-Z0-9_]{1,48}|SELF_SIGNED_CERT_IN_CHAIN|DEPTH_ZERO_SELF_SIGNED_CERT|TimeoutError|AbortError|SyntaxError|Error|TypeError)$/;
 
+// Демо: На вход получает «error». Для работы обращается к «safeCode.test», «Number.isInteger», «test». Ответ передаётся туда, откуда вызвали функцию.
 export function connectionFailure(error) {
   const cause = error?.cause?.errors?.[0] ?? error?.cause ?? error;
   const value = [error?.code, cause?.code, error?.name, cause?.name]
@@ -25,6 +28,7 @@ export function connectionFailure(error) {
   return { phase, code, ...(status === undefined ? {} : { status }) };
 }
 
+// Демо: На вход получает «origin», «env». Для работы обращается к «URL», «toLowerCase», «Number.parseInt». Ответ передаётся туда, откуда вызвали функцию.
 function noProxyMatches(origin, env) {
   const value = env.no_proxy ?? env.NO_PROXY ?? "";
   if (value === "*") return true;
@@ -42,6 +46,7 @@ function noProxyMatches(origin, env) {
   return false;
 }
 
+// Демо: На вход получает «env», «argv», «origin». Для работы обращается к «Boolean», «noProxyMatches». Ответ передаётся туда, откуда вызвали функцию.
 export function transportConfiguration(env = process.env, argv = process.execArgv, origin = project.workerOrigin) {
   const httpProxy = env.http_proxy ?? env.HTTP_PROXY;
   const httpsProxy = env.https_proxy ?? env.HTTPS_PROXY;
@@ -64,6 +69,7 @@ export function transportConfiguration(env = process.env, argv = process.execArg
   };
 }
 
+// Демо: На вход получает «error». Для работы обращается к «test», «Number.isInteger», «Number.isSafeInteger». Ответ передаётся туда, откуда вызвали функцию.
 export function failureSummary(error) {
   const code = /^(?:UND_ERR_[A-Z_]{1,32}|E(?:CONNRESET|CONNREFUSED|TIMEDOUT|NOTFOUND|AI_AGAIN|PIPE|HOSTUNREACH|NETUNREACH)|RESULT_REJECTED|SyntaxError|TimeoutError|AbortError|Error|TypeError)$/.test(error?.code) ? error.code : 'unknown';
   const status = Number.isInteger(error?.status) ? ` status=HTTP ${error.status}` : '';
@@ -71,6 +77,7 @@ export function failureSummary(error) {
   return `code=${code}${status}${elapsed}`;
 }
 
+// Демо: На вход получает поля объекта, «useProxy». Для работы обращается к «Math.min», «EnvHttpProxyAgent», «Agent». Ответ передаётся туда, откуда вызвали функцию.
 export function createDispatcher(
   { pollMs, requestMs },
   useProxy = process.env.NODE_USE_ENV_PROXY === "1" || process.execArgv.includes("--use-env-proxy"),
@@ -85,6 +92,7 @@ export function createDispatcher(
   return useProxy ? new EnvHttpProxyAgent({ ...options, proxyTls: { timeout } }) : new Agent(options);
 }
 
+// Демо: Готовим отправку JSON в Worker с ограничением времени запроса.
 export function createPost(url, headers, timing, dispatcher = createDispatcher(timing)) {
   return async function post(path, payload) {
     const start = performance.now();

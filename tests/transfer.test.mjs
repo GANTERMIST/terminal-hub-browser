@@ -1,11 +1,14 @@
+// Демо: Проверяет передачу файла блоками и обработку остановленных или некорректных передач.
 import {createHash,randomBytes,randomUUID} from "node:crypto";
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {CHUNK_BYTES,FILE_LIMIT} from "../admin-tools.mjs";
 import {transfer,transferSpec} from "../worker/transfer.mjs";
 
+// Демо: На вход получает «data». Для работы обращается к «digest», «update», «createHash». Ответ передаётся туда, откуда вызвали функцию.
 const checksum=data=>createHash("sha256").update(data).digest("hex");
 
+// Демо: На вход получает «data», «path». Ответ передаётся туда, откуда вызвали функцию.
 function remoteFile(data,path){
   const target={offset:0,parts:[],complete:false};
   const calls=[];
@@ -13,6 +16,7 @@ function remoteFile(data,path){
   return {
     calls,target,
     loseFirstWriteOnce(){loseFirstWrite=true;},
+    // Демо: На вход получает «name», «args». Для работы обращается к «checksum», «assert.equal», «Math.min». Ответ передаётся туда, откуда вызвали функцию.
     async call(name,args){
       calls.push([name,args]);
       if(name==="file_open"&&args.mode==="read")
@@ -53,12 +57,14 @@ function remoteFile(data,path){
   };
 }
 
+// Демо: Проверка поведения «file transfer resumes from the destination offset and returns the same receipt on retry». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test("file transfer resumes from the destination offset and returns the same receipt on retry",async()=>{
   const data=randomBytes(CHUNK_BYTES*2+19);
   const args={from:"ar",to:"al13",source:"C:\\source.bin",destination:"D:\\copy.bin",sha256:checksum(data)};
   const id=randomUUID();
   const source=remoteFile(data,args.source),destination=remoteFile(data,args.destination);
   destination.loseFirstWriteOnce();
+  // Демо: На вход получает «name», «params». Для работы обращается к «call». Ответ передаётся туда, откуда вызвали функцию.
   const call=async(name,params)=>name.startsWith("file_open")
     ? (params.device==="ar"?source:destination).call(name,params)
     : (params.device==="ar"?source:destination).call(name,params);
@@ -78,11 +84,13 @@ test("file transfer resumes from the destination offset and returns the same rec
   assert.equal(destination.calls.filter(([name])=>name==="file_commit").length,1);
 });
 
+// Демо: Проверка поведения «a stable fallback transfer ID also resumes when the first acknowledgement is lost». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test("a stable fallback transfer ID also resumes when the first acknowledgement is lost",async()=>{
   const data=Buffer.from("repeatable transfer");
   const args={from:"ar",to:"al13",source:"C:\\source.txt",destination:"D:\\copy.txt",sha256:checksum(data)};
   const source=remoteFile(data,args.source),destination=remoteFile(data,args.destination);
   destination.loseFirstWriteOnce();
+  // Демо: На вход получает «name», «params». Для работы обращается к «call». Ответ передаётся туда, откуда вызвали функцию.
   const call=async(name,params)=>(params.device==="ar"?source:destination).call(name,params);
   await assert.rejects(transfer(args,call),/Lost acknowledgement/);
   const id=source.calls[0][1].transfer_id;
@@ -92,10 +100,12 @@ test("a stable fallback transfer ID also resumes when the first acknowledgement 
   assert.deepEqual(destination.target.bytes,data);
 });
 
+// Демо: Проверка поведения «checksum mismatch, malformed chunks and oversized files fail without commit». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test("checksum mismatch, malformed chunks and oversized files fail without commit",async()=>{
   const data=Buffer.from("expected data");
   const args={from:"ar",to:"al13",source:"C:\\source.bin",destination:"D:\\copy.bin",sha256:checksum(Buffer.from("wrong")),transfer_id:randomUUID()};
   const source=remoteFile(data,args.source),destination=remoteFile(data,args.destination);
+  // Демо: На вход получает «name», «params». Для работы обращается к «call». Ответ передаётся туда, откуда вызвали функцию.
   const call=async(name,params)=>(params.device==="ar"?source:destination).call(name,params);
   await assert.rejects(transfer(args,call),/не совпадает/);
   assert.equal(destination.calls.length,0);
@@ -103,6 +113,7 @@ test("checksum mismatch, malformed chunks and oversized files fail without commi
 
   const tooLarge=remoteFile(data,args.source);
   const size=tooLarge.call.bind(tooLarge);
+  // Демо: На вход получает «name», «params». Для работы обращается к «size». Ответ передаётся туда, откуда вызвали функцию.
   tooLarge.call=async(name,params)=>name==="file_open"&&params.mode==="read"
     ? {...await size(name,params),size:FILE_LIMIT+1}
     : size(name,params);
@@ -110,6 +121,7 @@ test("checksum mismatch, malformed chunks and oversized files fail without commi
   assert.equal(tooLarge.calls.some(([name])=>name==="file_commit"),false);
 });
 
+// Демо: Проверка поведения «transfer schema bounds IDs, paths and checksum format». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test("transfer schema bounds IDs, paths and checksum format",async()=>{
   assert.deepEqual(transferSpec.inputSchema.required,["from","to","source","destination","sha256"]);
   const args={from:"ar",to:"al13",source:"C:\\a",destination:"D:\\b",sha256:"a".repeat(64)};

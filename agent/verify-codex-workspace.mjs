@@ -1,3 +1,4 @@
+// Демо: Проверяет сценарии работы с файлами через локальные инструменты рабочей папки.
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { join } from "node:path";
@@ -11,6 +12,7 @@ const folder="verify-"+randomUUID();
 const path=folder+"/sample.txt";
 const imagePath=folder+"/sample.png";
 const mode=process.argv[2]??"codex-workspace";
+// Демо: На вход получает «name», «args». Для работы обращается к «client.callTool», «assert». Ответ передаётся туда, откуда вызвали функцию.
 async function call(name,args) {
   const r=await client.callTool(mode==="server"?{name:"call_local_mcp",arguments:{device:"local",source:"codex",tool:name,args}}:{name,arguments:args});
   assert(!r.isError,JSON.stringify(r));return r.content[0];

@@ -1,3 +1,4 @@
+// Демо: Проверяет, как сервер отдаёт веб-панель, включая обновление отображаемых данных.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { hash } from '../worker/auth.mjs';
@@ -7,16 +8,21 @@ const origin = 'https://panel.invalid';
 const key = 'a'.repeat(64);
 const fragment = '/dashboard?fragment=1&period=week';
 
+// Демо: На вход получает «rows». Для работы обращается к «Map», «hash». Ответ передаётся туда, откуда вызвали функцию.
 async function fixture(rows = []) {
   const sessions = new Map();
   const reads = [];
   const objects = new Map([
     ['terminal-hub-panel-v1', {
+      // Демо: На вход получает «id», «expires».
       async openPanel(id, expires) { sessions.set(id, expires); },
+      // Демо: На вход получает «id». Для работы обращается к «Date.now». Ответ передаётся туда, откуда вызвали функцию.
       async hasPanel(id) { return sessions.get(id) > Date.now(); },
+      // Демо: На вход получает «id». Для работы обращается к «sessions.delete».
       async closePanel(id) { sessions.delete(id); },
     }],
     ['private-terminal-hub-v1', {
+      // Демо: На вход получает «args». Ответ передаётся туда, откуда вызвали функцию.
       async list(...args) { reads.push(args); return rows; },
     }],
   ]);
@@ -28,10 +34,13 @@ async function fixture(rows = []) {
       return { at: new Date().toISOString(), used: 73291 };
     } },
   };
+  // Демо: На вход получает «path», «init». Для работы обращается к «panel», «Request». Ответ передаётся туда, откуда вызвали функцию.
   const request = (path, init) => panel(new Request(origin + path, init), env);
+  // Демо: На вход получает «path», «body», «headers». Для работы обращается к «request». Ответ передаётся туда, откуда вызвали функцию.
   const post = (path, body, headers = {}) => request(path, {
     method: 'POST', headers: { Origin: origin, ...headers }, body,
   });
+  // Демо: Этот блок работы вызывается отдельно, без входных параметров. Для работы обращается к «Date.now», «post», «URLSearchParams». Ответ передаётся туда, откуда вызвали функцию.
   const login = async () => {
     const start = Date.now();
     const response = await post('/login', new URLSearchParams({ key }));
@@ -51,6 +60,7 @@ async function fixture(rows = []) {
   return { request, post, login, sessions, reads };
 }
 
+// Демо: На вход получает «response». Для работы обращается к «assert.equal», «assert.ok».
 function checkHeaders(response) {
   const h = response.headers;
   assert.match(h.get('Cache-Control'), /\bprivate\b/i);
@@ -64,6 +74,7 @@ function checkHeaders(response) {
     assert.ok(csp.includes(rule), rule);
 }
 
+// Демо: Проверка поведения «Гость видит форму входа, приватный фрагмент не выдаётся». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test('Гость видит форму входа, приватный фрагмент не выдаётся', async () => {
   const { request, reads } = await fixture();
   for (const path of ['/', '/dashboard']) {
@@ -83,6 +94,7 @@ test('Гость видит форму входа, приватный фрагм
   assert.deepEqual(reads, []);
 });
 
+// Демо: Проверка поведения «Неверный ключ и неподдерживаемый формат не открывают сеанс». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test('Неверный ключ и неподдерживаемый формат не открывают сеанс', async () => {
   const { post, sessions, reads } = await fixture();
   const wrong = 'b'.repeat(64);
@@ -99,6 +111,7 @@ test('Неверный ключ и неподдерживаемый формат
   assert.deepEqual(reads, []);
 });
 
+// Демо: Проверка поведения «Вход и выход требуют POST с того же источника». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test('Вход и выход требуют POST с того же источника', async () => {
   const { request, post, sessions } = await fixture();
   for (const path of ['/login', '/logout']) {
@@ -110,6 +123,7 @@ test('Вход и выход требуют POST с того же источни
   assert.equal(sessions.size, 0);
 });
 
+// Демо: Проверка поведения «После входа панель показывает данные, фрагмент учитывает выбранный период». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test('После входа панель показывает данные, фрагмент учитывает выбранный период', async context => {
   context.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 15, 12) });
   const { request, login, reads } = await fixture([
@@ -142,6 +156,7 @@ test('После входа панель показывает данные, фр
   assert.deepEqual(reads.filter(Array.isArray).at(-1), [true, 'week', false]);
 });
 
+// Демо: Проверка поведения «Имя устройства со специальными символами выводится текстом». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test('Имя устройства со специальными символами выводится текстом', async () => {
   const { request, login } = await fixture([{ device: 'desk<sample>&lab', online: true }]);
   const response = await request(fragment, { headers: await login() });
@@ -151,6 +166,7 @@ test('Имя устройства со специальными символам
   assert.match(html, /desk&(?:lt|#60);sample&(?:gt|#62);&(?:amp|#38);lab/i);
 });
 
+// Демо: Проверка поведения «При пустом списке устройств фрагмент остаётся доступным». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test('При пустом списке устройств фрагмент остаётся доступным', async () => {
   const { request, login, reads } = await fixture();
   const response = await request(fragment, { headers: await login() });
@@ -162,6 +178,7 @@ test('При пустом списке устройств фрагмент ос�
   assert.doesNotMatch(html, /\b(?:NaN|undefined)\b/);
 });
 
+// Демо: Проверка поведения «Выход закрывает сеанс и прекращает доступ к данным». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test('Выход закрывает сеанс и прекращает доступ к данным', async () => {
   const { login, post, request, sessions, reads } = await fixture();
   const headers = await login();

@@ -55,6 +55,7 @@ internal static class Program {
     }
     static void Restore(string path,byte[] prior) { if(prior==null) {if(File.Exists(path)) File.Delete(path);} else File.WriteAllBytes(path,prior); }
     static byte[] ReadPrior(string path) {return File.Exists(path)?File.ReadAllBytes(path):null;}
+    // Демо: Сохраняет ключ выбранного устройства под защитой DPAPI текущего пользователя. Адрес Worker сохраняется отдельно.
     static void Register(string device,string address,string secret,bool reuse) {
         Directory.CreateDirectory(State);
         var key=Path.Combine(State,device+".dpapi");

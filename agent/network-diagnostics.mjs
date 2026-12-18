@@ -1,8 +1,10 @@
+// Демо: Раздельно проверяет DNS и HTTPS. Так можно отличить проблему разрешения имени от недоступности адреса.
 import { lookup } from "node:dns/promises";
 import https from "node:https";
 import project from "./project.json" with { type: "json" };
 import { connectionFailure } from "./transport.mjs";
 
+// Демо: Проверяет, получается ли найти сетевой адрес сервера по имени.
 export async function dnsStatus(hostname, resolve = lookup, timeoutMs = 5000) {
   let timer;
   try {
@@ -21,6 +23,7 @@ export async function dnsStatus(hostname, resolve = lookup, timeoutMs = 5000) {
   }
 }
 
+// Демо: На вход получает «origin». Для работы обращается к «URL», «agentFactory», «connectionFailure». Ответ передаётся туда, откуда вызвали функцию.
 export async function directHttpsStatus(origin = project.workerOrigin, {
   requestImpl = (url, options) => https.request(url, options),
   agentFactory = () => new https.Agent({ keepAlive: false, maxSockets: 1 }),
@@ -43,6 +46,7 @@ export async function directHttpsStatus(origin = project.workerOrigin, {
     let tcpConnected = false;
     let tlsConnected = false;
     let settled = false;
+    // Демо: На вход получает «result». Для работы обращается к «clearTimeout», «agent.destroy».
     const finish = result => {
       if (settled) return;
       settled = true;
@@ -50,6 +54,7 @@ export async function directHttpsStatus(origin = project.workerOrigin, {
       try { agent.destroy(); } catch {}
       resolve(result);
     };
+    // Демо: На вход получает «error». Для работы обращается к «connectionFailure», «finish».
     const failed = error => {
       let failure = connectionFailure(error);
       if (tcpConnected && !tlsConnected && failure.phase !== "dns")
@@ -73,17 +78,22 @@ export async function directHttpsStatus(origin = project.workerOrigin, {
         rejectUnauthorized: true,
         maxHeaderSize: 8192,
       });
+      // Демо: Этот обработчик запускается, когда приходит событие «socket». Для работы обращается к «socket.once».
       request.once("socket", socket => {
         tcpConnected = !socket.connecting;
+        // Демо: Этот обработчик запускается, когда приходит событие «connect».
         socket.once("connect", () => { tcpConnected = true; });
+        // Демо: Этот обработчик запускается, когда приходит событие «secureConnect».
         socket.once("secureConnect", () => { tlsConnected = true; });
       });
+      // Демо: Этот обработчик запускается, когда приходит событие «response». Для работы обращается к «finish», «response.destroy».
       request.once("response", response => {
         const httpStatus = response.statusCode;
         finish({ hostname: target.hostname, mode: "direct", tcpConnected: true,
           tls: true, serverReachable: true, httpStatus });
         response.destroy();
       });
+      // Демо: Этот обработчик запускается, когда приходит событие «ошибка».
       request.once("error", failed);
       request.end();
     } catch (error) {

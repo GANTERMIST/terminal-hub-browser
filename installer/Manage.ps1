@@ -1,5 +1,7 @@
+# Демо: Команды управления уже установленным Windows-клиентом.
 $ErrorActionPreference='Stop'
 $names=@('Terminal Hub Agent','Terminal Hub Confirmation Console')
+# Демо: Ищет задачу Windows с этим именем и проверяет, что она относится к папке этой установки.
 function Get-OwnedTask($name) {
   $t=Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
   if($t -and $t.Actions.WorkingDirectory -eq (Join-Path $PSScriptRoot 'agent')){return $t}

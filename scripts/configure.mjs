@@ -1,3 +1,4 @@
+// Демо: Подготавливает параметры форка: привязывает копию проекта к её настройкам развёртывания.
 import { parseConfig } from "../worker/read-config.mjs";
 import {readFile, writeFile} from "node:fs/promises";
 import {validateProject} from "./prepare.mjs";
@@ -5,6 +6,7 @@ import {deviceRegistry} from "../devices.mjs";
 import {fileURLToPath} from "node:url";
 import {resolve} from "node:path";
 
+// Демо: На вход получает «project», «policy», «wrangler», «args». Для работы обращается к «Error», «deviceRegistry», «validateProject». Ответ передаётся туда, откуда вызвали функцию.
 export function configure(project, policy, wrangler, args) {
   const [repository, origin, account, kv, names] = args;
   if (args.length!==5 || ![account,kv].every(x=>/^[a-f0-9]{32}$/i.test(x)))

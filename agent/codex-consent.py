@@ -1,3 +1,4 @@
+# Демо: Получает данные запроса к рабочей папке и передаёт агенту решение. Сам файл по этому запросу не читает и не записывает.
 import json
 import os
 from pathlib import Path
@@ -11,11 +12,13 @@ WORKSPACE = Path(os.environ["USERPROFILE"]) / "Documents" / "Terminal Hub Worksp
 GRANT = Path(os.environ["LOCALAPPDATA"]) / "TerminalHub" / "codex-workspace-grant.json"
 
 
+# Демо: На вход получает «digest», «tools». Внутри обращается к «gethostname», «list». Возвращает ответ месту вызова.
 def scope(digest, tools):
     return {"version": 1, "device": socket.gethostname(), "workspace": str(WORKSPACE),
             "tools": list(tools), "implementation": digest}
 
 
+# Демо: На вход получает «expected». Внутри обращается к «open», «read», «loads». Возвращает ответ месту вызова.
 def remembered(expected):
     try:
         with GRANT.open("rb") as stream:
@@ -25,6 +28,7 @@ def remembered(expected):
         return False
 
 
+# Демо: На вход получает «expected». Внутри обращается к «mkdir», «NamedTemporaryFile», «Path».
 def remember(expected):
     GRANT.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=GRANT.parent, delete=False) as tmp:
@@ -36,6 +40,7 @@ def remember(expected):
         temp_path.unlink(missing_ok=True)
 
 
+# Демо: На вход получает «tool», «preview», «can_remember». Внутри обращается к «Tk», «title», «attributes». Возвращает ответ месту вызова.
 def ask(tool, preview, can_remember):
     import tkinter as tk
     from tkinter import ttk
@@ -60,6 +65,7 @@ def ask(tool, preview, can_remember):
     buttons = ttk.Frame(frame)
     buttons.pack(anchor="e")
 
+    # Демо: На вход получает «value». Внутри обращается к «destroy».
     def choose(value):
         nonlocal result
         result = value
@@ -78,6 +84,7 @@ def ask(tool, preview, can_remember):
     return result
 
 
+# Демо: Получает сведения о запросе к рабочей папке и возвращает решение. Файл здесь не читается и не изменяется.
 def authorize(request):
     tool = request.get("tool")
     preview = request.get("preview")

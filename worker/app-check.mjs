@@ -1,3 +1,4 @@
+// Демо: Подготавливает параметры диагностики установленного приложения Windows.
 import { validateValue } from "../admin-tools.mjs";
 
 export const appName = {
@@ -6,6 +7,7 @@ export const appName = {
   description: "Имя программы без пути и расширения, например Obsidian.",
 };
 
+// Демо: На вход получает поля объекта. Для работы обращается к «validateValue». Ответ передаётся туда, откуда вызвали функцию.
 export function appCheckArgs({ name }) {
   validateValue(appName, name, "name");
   const script = String.raw`# Проверить ${name} — процесс, типовые пути и подпись до трёх установщиков. Без запуска.

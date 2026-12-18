@@ -1,3 +1,4 @@
+// Демо: Сверяет, что профиль этой версии не добавил неожиданных прав по сравнению с предыдущей версией.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -16,6 +17,7 @@ const preview15Actions = [
   "directory_list", "file_open", "file_read_chunk", "file_write_chunk", "file_commit", "file_close",
 ];
 
+// Демо: Проверка поведения «Профиль Preview 20 в точности повторяет разрешения Preview 15». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test("Профиль Preview 20 в точности повторяет разрешения Preview 15", () => {
   assert.deepEqual(policy, {
     diagnostics: preview15Diagnostics,
@@ -34,6 +36,7 @@ test("Профиль Preview 20 в точности повторяет разр�
   });
 });
 
+// Демо: Проверка поведения «Маршрут MCP с сохранением сеанса и исходные модули согласия проверены по SHA-256». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test("Маршрут MCP с сохранением сеанса и исходные модули согласия проверены по SHA-256", async () => {
   const baseline = {
     "actions.mjs": "cfc11666948db480c8e2109dc98d148a18992c70bb4cf0e7cdf58683c91b5aa4",
@@ -45,6 +48,7 @@ test("Маршрут MCP с сохранением сеанса и исходн�
   }
 });
 
+// Демо: Проверка поведения «Сборка не расширяет права при включении Auto». В блоке ниже подготавливаем пример, запускаем проверяемый код и сравниваем с ожидаемым результатом.
 test("Сборка не расширяет права при включении Auto", async () => {
   const { visible, toolAllowed } = await import("../policy.mjs");
   for (const name of ["list_sessions", "directory_list", "file_open", "powershell_run"]) {

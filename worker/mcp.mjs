@@ -1,3 +1,5 @@
+// Демо: MCP — правила разговора между чатом и сервером инструментов.
+// Демо: Через этот файл клиент узнаёт, какие инструменты есть, и говорит, какой из них вызвать.
 import { json } from "./http.mjs";
 import { execute, toolError } from "./commands.mjs";
 import { visible } from "../policy.mjs";
@@ -6,6 +8,7 @@ import { REQUEST_LIMIT } from "../admin-tools.mjs";
 import project from "../agent/project.json" with { type: "json" };
 
 export const mcpHandler = {
+  // Демо: OAuth-провайдер уже проверил токен доступа и передал контекст этого запроса.
   async fetch(req, env, ctx) {
     if (ctx.props?.userId !== "owner") return json({ error: "forbidden" }, 403);
     if (req.method !== "POST") return new Response(null, { status: 405, headers: { Allow: "POST" } });
@@ -27,6 +30,8 @@ export const mcpHandler = {
     const id = body.id;
     if (id === undefined) return new Response(null, { status: 202 });
     let result;
+    // Демо: Смотрим, чего хочет клиент: начать работу, узнать список инструментов или вызвать один из них.
+    // Демо: В ответе возвращаем тот же номер запроса, чтобы клиент не перепутал ответы.
     switch (body.method) {
       case "initialize":
         result = {
@@ -50,6 +55,8 @@ export const mcpHandler = {
       case "tools/list":
         result = { tools: tools.filter((item) => visible(item.name)) };
         break;
+      // Демо: Берём имя инструмента и данные из запроса клиента.
+      // Демо: Передаём их диспетчеру: он решает, нужно ли отправлять работу на ноутбук.
       case "tools/call":
         try {
           result = await execute(env, body.params?.name, body.params?.arguments ?? {});
