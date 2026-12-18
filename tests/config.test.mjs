@@ -4,7 +4,7 @@ import {mkdtemp,readFile,rm,writeFile} from "node:fs/promises";
 import {join} from "node:path";
 import {tmpdir} from "node:os";
 import {deviceRegistry} from "../devices.mjs";
-import {prepare} from "../scripts/prepare.mjs";
+import {prepare,validateProject} from "../scripts/prepare.mjs";
 import {configure} from "../scripts/configure.mjs";
 import project from "../agent/project.json" with {type:"json"};
 test("custom devices work without borrowing owner permissions",()=>{
@@ -17,6 +17,14 @@ test("custom devices work without borrowing owner permissions",()=>{
  }
  assert.throws(()=>deviceRegistry(["one","one"]));
  assert.throws(()=>registry.normalize("constructor"));
+});
+test("parallel task capacity is optional for old configs and bounded for new agents",()=>{
+ for(let maxParallelJobs=1;maxParallelJobs<=20;maxParallelJobs++)
+   assert.equal(validateProject({...project,maxParallelJobs}),undefined);
+ const old={...project};delete old.maxParallelJobs;
+ assert.equal(validateProject(old),undefined);
+ for(const maxParallelJobs of [-1,0,21,1.5,"20",null])
+   assert.throws(()=>validateProject({...project,maxParallelJobs}),/maxParallelJobs/);
 });
 test("fork changes local settings and discards inherited signing trust",()=>{
  const config={kv_namespaces:[{binding:"OAUTH_KV"}]};

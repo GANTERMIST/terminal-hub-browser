@@ -113,7 +113,8 @@ test('Вход и выход требуют POST с того же источни
 test('После входа панель показывает данные, фрагмент учитывает выбранный период', async context => {
   context.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 15, 12) });
   const { request, login, reads } = await fixture([
-    { device: 'alpha42', online: true, count: 831, average: 827, rtt: 419 },
+    { device: 'alpha42', online: true, count: 831, average: 827, p95: 912, rtt: 419,
+      errors: 2, retries: 3, tools: [{ tool: 'powershell_run', count: 8, average: 827, p95: 912, errors: 2, retries: 3 }] },
     { device: 'beta58', online: false },
   ]);
   const headers = await login();
@@ -125,7 +126,8 @@ test('После входа панель показывает данные, фр
     const visible = html.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, '').replace(/<[^>]*>/g, ' ');
     assert.match(visible, /alpha42/i);
     assert.match(visible, /beta58/i);
-    for (const metric of ['831', '827', '419', '73291']) assert.ok(visible.replace(/\s/g, '').includes(metric), metric);
+    for (const metric of ['831', '827', '912', '419', '73291', 'Ошибки 2', 'Повторные доставки 3', 'powershell_run'])
+      assert.ok(visible.replace(/\s/g, '').includes(metric.replace(/\s/g, '')), metric);
     if (path === fragment) {
       assert.equal(response.headers.get('X-Hub-View'), '1');
       assert.doesNotMatch(html, /<(?:html|script)\b/i);

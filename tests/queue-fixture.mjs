@@ -8,8 +8,9 @@ const source = (await readFile(new URL('../worker/queue.mjs', import.meta.url),'
  .replace('"../admin-tools.mjs"', JSON.stringify(new URL('../admin-tools.mjs', import.meta.url).href));
 export const { TerminalHub } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
 
-export function setup() {
+export function setup(preload) {
   const db = new DatabaseSync(':memory:');
+  preload?.(db);
   const counts = { statements: 0, rows: 0 };
   const storage = {
     sql: {

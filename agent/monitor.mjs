@@ -1,5 +1,6 @@
 import { unlink, writeFile, stat, rename } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
+import { watch, existsSync } from "node:fs";
 import { join } from "node:path";
 import WebSocket from "ws";
 import { policy } from "../policy.mjs";
@@ -58,10 +59,40 @@ function openSocket(url, headers) {
   }
 }
 
+// Наблюдатель сокращает задержку кнопки в трее. На диске остаётся обычный флаг,
+// поэтому при отсутствии событий файловой системы его подберёт следующий опрос.
+export function observeReconnect(wake, directory = base, observe = watch) {
+  try {
+    const listener = observe(directory, {persistent:false}, (_, name) => {
+      if (name?.toLowerCase() === "reconnect.flag" && existsSync(join(directory,"reconnect.flag"))) wake();
+    });
+    listener.once("error", () => listener.close());
+    return listener;
+  } catch { return null; }
+}
+
+function waitForOpen(ws, timeoutMs) {
+  if (!ws || ws.readyState !== WebSocket.CONNECTING) return;
+  return new Promise(resolve => {
+    function finish() {
+      clearTimeout(timer);
+      ws.off("open", finish);
+      ws.off("error", finish);
+      ws.off("close", finish);
+      resolve();
+    }
+    const timer = setTimeout(finish, timeoutMs);
+    ws.once("open", finish);
+    ws.once("error", finish);
+    ws.once("close", finish);
+  });
+}
+
 export function wakeChannel(url, headers, {
   open = openSocket, reconnect = () => unlink(join(base,"reconnect.flag")), random = Math.random,
 } = {}) {
   let socket, next = 0, retries = 0, resume, pending = false;
+  let established = false, reconnectTimer, generation = 0;
   const requests = new Map();
   let sequence = 0;
   function wake() {
@@ -71,10 +102,18 @@ export function wakeChannel(url, headers, {
   function disconnect(ws, manual = false) {
     if (socket !== ws) return;
     socket = null;
+    clearTimeout(reconnectTimer);
     if (!manual) {
-      const delay = Math.min(120000, 5000 * 2 ** Math.min(retries++, 5));
-      next = Date.now() + Math.round(delay * (0.8 + 0.2 * random()));
+      // Быстрая первая попытка только после работавшего соединения.
+      const delay = established ? 750 : Math.min(120000, 5000 * 2 ** Math.min(retries++, 5));
+      const waitMs = Math.round(delay * (0.8 + 0.2 * random()));
+      next = Date.now() + waitMs;
+      if (established) {
+        reconnectTimer = setTimeout(wake, waitMs);
+        reconnectTimer.unref?.();
+      }
     }
+    established = false;
     for (const finish of requests.values()) finish(null);
   }
   function terminate(ws) {
@@ -86,8 +125,9 @@ export function wakeChannel(url, headers, {
     if (socket || Date.now() < next) return;
     const ws = open(url, headers);
     if (!ws) return;
+    clearTimeout(reconnectTimer);
     socket = ws;
-    ws.on("open", () => { if (socket === ws) wake(); });
+    ws.on("open", () => { if (socket === ws) { generation++; wake(); } });
     ws.on("message", data => {
       if (socket !== ws) return;
       const text = String(data);
@@ -96,6 +136,7 @@ export function wakeChannel(url, headers, {
         const { seq, response } = JSON.parse(text);
         if (!requests.has(seq)) return;
         if (!response || typeof response !== "object" || Array.isArray(response)) return terminate(ws);
+        established = true;
         retries = 0;
         requests.get(seq)(response);
       } catch { terminate(ws); }
@@ -106,15 +147,23 @@ export function wakeChannel(url, headers, {
   function online() { return socket?.readyState === WebSocket.OPEN; }
   return {
     async connect() {
+      let manual = false;
       try {
         await reconnect();
+        manual = true;
         const previous = socket;
         if (previous) { disconnect(previous, true); previous.terminate(); }
         retries = next = 0;
       } catch {}
-      try { connect(); } catch { next = Date.now() + 30000; }
+      const restoring = manual || (!socket && next > 0 && Date.now() >= next);
+      try {
+        connect();
+        // Сначала даём новому WebSocket открыться. Затем остаётся обычный HTTPS.
+        if (restoring) await waitForOpen(socket, 1200);
+      } catch { next = Date.now() + 30000; }
     },
     online,
+    generation: () => generation,
     wake,
     async request(path, body) {
       if (!online() || !["/agent/poll", "/agent/finish"].includes(path)) return null;

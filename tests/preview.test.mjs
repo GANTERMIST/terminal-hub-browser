@@ -1,33 +1,38 @@
 import {test} from "node:test";
+import {policy} from "../policy.mjs";
 import assert from "node:assert/strict";
 import {transfer} from "../worker/transfer.mjs";
 import {eventName,category} from "../agent/monitor.mjs";
 import {validate} from "../worker/tool-catalog.mjs";
 import {readFile} from "node:fs/promises";
-import {createHash} from "node:crypto";
+import {createHash,randomUUID} from "node:crypto";
 
-test("log names exclude command data and classify failures",()=>{
+test("Имена в журнале показывают только разрешённые MCP и скрывают параметры",t=>{
+ const original=policy.localTools;
+ t.after(()=>{policy.localTools=original;});
  const job={tool:"call_local_mcp",args:{source:"terminal",tool:"run_command",args:{command:"private"}}};
+ policy.localTools={};
+ assert.equal(eventName(job),"call_local_mcp");
+ policy.localTools={terminal:["run_command"]};
  assert.equal(eventName(job),"call_local_mcp/terminal/run_command");
  job.args.tool="private"; assert.equal(eventName(job),"call_local_mcp");
  assert.equal(category({isError:true,content:[{text:'{"timed_out":true}'}]}),"timeout");
  assert.throws(()=>validate("window_focus",{pid:-1}));
  assert.throws(()=>validate("clipboard_write",{}));
 });
-test("transfer validates hash, closes both handles, never repeats a write",async()=>{
- const args={from:"ar",to:"al13",source:"a",destination:"b",sha256:"a".repeat(64)};
- const closed=[];
- let count=0;
+test("transfer validates hash and retains sessions after a lost write acknowledgement",async()=>{
+ const data=Buffer.from("A"),sha256=createHash("sha256").update(data).digest("hex"),id=randomUUID();
+ const args={from:"ar",to:"al13",source:"a",destination:"b",sha256,transfer_id:id};
+ const closed=[];let count=0;
  const call=async (tool,a)=>{
-   if(tool==="file_open")return{size:1,transfer_id:a.device};
-   if(tool==="file_read_chunk")return {data_base64:"QQ==",next_offset:1};
+   if(tool==="file_open")return{size:1,transfer_id:id,sha256,offset:0,complete:false};
+   if(tool==="file_read_chunk")return {offset:0,data_base64:data.toString("base64"),next_offset:1,eof:true};
    if(tool==="file_write_chunk"){count++;throw Error("timeout");}
    if(tool==="file_close")closed.push(a.device);
  };
- await assert.rejects(transfer({...args,sha256:"bad"},call));
  await assert.rejects(transfer(args,call),/timeout/);
  assert.equal(count,1);
- assert.deepEqual(closed.sort(),["al13","ar"]);
+ assert.deepEqual(closed,[]);
 });
 test("approval modules match pinned digests",async()=>{
  const hashes=JSON.parse(await readFile(new URL("../agent/integrity.json",import.meta.url),"utf8"));

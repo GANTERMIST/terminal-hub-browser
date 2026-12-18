@@ -1,52 +1,106 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { tmpdir } from "node:os";
+import { mkdtemp, writeFile, mkdir, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
+import { syncBuiltinESMExports } from "node:module";
+import childProcess from "node:child_process";
+import { policy } from "../policy.mjs";
 
-// Для импорта обработчиков вне Windows. Тесты не запускают помощников и не читают профиль устройства.
-process.env.LOCALAPPDATA ??= tmpdir();
+// С Preview 14 подтверждения MCP идут через общую консоль. Исключаем запуск
+// реальных программ, в том числе при ошибке маршрутизации запроса.
+const root = await mkdtemp(join(tmpdir(), "terminal-hub-consent-"));
+const old = process.env.LOCALAPPDATA;
+process.env.LOCALAPPDATA = root;
 process.env.USERPROFILE ??= tmpdir();
-const { metadataRequest } = await import("../agent/actions.mjs");
-const profile = { rememberMetadata: true, rememberWorkspace: false };
+const { attach } = await import("../agent/actions.mjs");
+const directory = join(root, "TerminalHub");
+await mkdir(directory);
+test.after(async () => {
+  if (old === undefined) delete process.env.LOCALAPPDATA;
+  else process.env.LOCALAPPDATA = old;
+  await rm(root, { recursive: true, force: true });
+});
 const config = { builtin: "codex-workspace" };
-const input = (tool, args) => ({ source: "codex", tool, args });
-const request = (tool, args) => metadataRequest(profile, config, input(tool, args));
+const input = (tool, args) => ({ device: "local", source: "codex", tool, args });
+async function mockConsole(t, source = config) {
+  const original = policy.localTools;
+  policy.localTools = { codex: ["file_info", "list_files", "search_files", "read_file"] };
+  t.after(() => { policy.localTools = original; });
+  await writeFile(join(directory, "local-mcp.json"), JSON.stringify({codex: source}));
+  const received = [];
+  const stub = t.mock.method(childProcess, "spawn", (exe, args) => {
+    assert.equal(exe, "python.exe");
+    assert.match(args[0], /[\\/]desktop\.py$/);
+    const child = Object.assign(new EventEmitter(), {
+      stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(),
+    });
+    let body = "";
+    child.stdin.on("data", part => { body += part; });
+    child.stdin.on("end", () => {
+      received.push(JSON.parse(body));
+      child.stdout.end(JSON.stringify({error: "Тестовый отказ"}));
+      child.emit("close", 1);
+    });
+    return child;
+  });
+  syncBuiltinESMExports();
+  t.after(() => { stub.mock.restore(); syncBuiltinESMExports(); });
+  const handlers = new Map();
+  attach({ registerTool: (name, spec, handler) => handlers.set(name, handler) });
+  return { call: handlers.get("call_local_mcp"), received, handlers };
+}
 
-test("Метаданные Codex передают консоли только вид операции и её точные параметры", () => {
+test("Для каждой операции MCP консоль получает точные параметры и может отказать", async t => {
+  const {call, received} = await mockConsole(t);
   for (const [tool, args] of [
-    ["list_files", {}], ["list_files", { path: "." }], ["list_files", { path: "папка 1/данные" }],
-    ["file_info", { path: "папка\\файл.txt" }], ["search_files", { query: "Отчёт 12" }],
-  ]) assert.deepEqual(request(tool, args), ["approve_metadata", { tool, preview: JSON.stringify(args) }, "Метаданные рабочей папки Codex"]);
-});
-
-test("Запоминание метаданных требует явного выбора профиля и встроенного транспорта", () => {
-  const job = input("list_files", {});
-  for (const other of [{}, { rememberMetadata: true }, { ...profile, rememberMetadata: 1 },
-    { ...profile, rememberMetadata: false }, { ...profile, rememberWorkspace: true }])
-    assert.equal(metadataRequest(other, config, job), null);
-  for (const source of ["browser", "terminal", "Codex", "other"])
-    assert.equal(metadataRequest(profile, config, { ...job, source }), null);
-  for (const other of [{ command: "tool", args: [] }, { url: "http://localhost" }, { ...config, manual: true }])
-    assert.equal(metadataRequest(profile, other, job), null);
-  for (const field of ["command", "args", "url"])
-    assert.throws(() => metadataRequest(profile, { ...config, [field]: null }, job), /внешний MCP/);
-});
-
-test("Согласие на метаданные не распространяется на содержимое, запись или команды", () => {
-  for (const tool of ["read_file", "view_image", "create_directory", "write_file", "apply_patch", "run_command", "file_info ", "constructor"])
-    assert.equal(request(tool, { path: "file.txt" }), null);
-});
-
-test("Для запоминания нужны точные параметры и допустимые относительные пути", () => {
-  for (const tool of ["list_files", "file_info", "search_files"]) {
-    for (const args of [null, [], "", Object.create({ path: "." }), { path: ".", query: "1" },
-      { path: ".", other: undefined }, { query: "a", extra: false }, { [Symbol()]: true }])
-      assert.equal(request(tool, args), null);
+    ["list_files", {}], ["list_files", {path:"."}], ["list_files", {path:"папка 1/данные"}],
+    ["file_info", {path:"папка\\файл.txt"}], ["search_files", {query:"Отчёт 12"}],
+    ["list_files", {}], ["read_file", {path:"пример.txt"}],
+  ]) {
+    await assert.rejects(call(input(tool, args)), /Тестовый отказ/);
+    assert.deepEqual(received.splice(0), [{
+      action: "approve", args: {},
+      description: "codex / MCP: codex-workspace\n" + tool + "\n" + JSON.stringify(args),
+    }]);
   }
-  assert.equal(request("file_info", {}), null);
-  assert.equal(request("search_files", {}), null);
-  for (const path of ["", 1, null, "..", "../x", "a/../b", "c:\\x", "\\\\host\\file", "a//b", "a\\", "foo.", "foo ",
-    "aux.txt", "CON", "LPT².txt", "dir/com1", "a\nb", "a:b", "a".repeat(102), "abc/".repeat(60) + "x"])
-    for (const tool of ["list_files", "file_info"]) assert.equal(request(tool, { path }), null);
-  for (const query of [0, null, "", "  ", "a\nb", "\u001b", "\u202e", "\u0085", "\u2028", "\udfff", "x".repeat(129)])
-    assert.equal(request("search_files", { query }), null);
+});
+
+test("Недоступные источники, запись и команды отклоняются до запроса согласия", async t => {
+  const {call, received} = await mockConsole(t);
+  for (const tool of ["view_image", "create_directory", "write_file", "apply_patch", "run_command", "file_info ", "constructor"])
+    await assert.rejects(call(input(tool, {path:"file.txt"})), /не разрешён/);
+  for (const source of ["other", "Codex", "terminal", "browser", "__proto__"])
+    await assert.rejects(call({...input("list_files", {}), source}), /не разрешён/);
+  await assert.rejects(call(input("search_files", {query:"x".repeat(2001)})), /Слишком длинные/);
+  assert.equal(received.length, 0);
+});
+
+test("Встроенная папка исключает совмещение с внешним транспортом", async t => {
+  const {call, received} = await mockConsole(t);
+  for (const key of ["command", "args", "url"]) {
+    await writeFile(join(directory, "local-mcp.json"), JSON.stringify({codex: {...config, [key]:null}}));
+    await assert.rejects(call(input("list_files", {})), /внешний MCP/);
+  }
+  assert.equal(received.length, 0);
+});
+
+test("Файлы, процессы и команды проходят общую проверку и соблюдают отказ консоли", async t => {
+  const {handlers, received} = await mockConsole(t);
+  for (const [name, args] of [
+    ["list_sessions", {}], ["directory_list", {path: directory}],
+    ["file_open", {path: join(directory, "local-mcp.json"), mode:"read"}],
+    ["powershell_run", {script: "Get-Date", cwd: directory}],
+    ["process_start", {executable:process.execPath, arguments:["--version"], cwd:directory}],
+    ["start_process", {shell:"node", cwd:directory}],
+  ]) {
+    await assert.rejects(handlers.get(name)({device:"local", ...args}), /Тестовый отказ/);
+    assert.equal(received.length, 1);
+    const request = received.pop();
+    assert.equal(request.action, "approve");
+    assert.deepEqual(request.args, {});
+    assert.ok(request.description.length > 0);
+  }
 });

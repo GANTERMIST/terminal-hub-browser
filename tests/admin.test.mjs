@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { adminHandlers } from "../agent/admin.mjs";
 import { restrictedEnvironment } from "../agent/runtime.mjs";
-import { CHUNK_BYTES } from "../admin-tools.mjs";
+import { CHUNK_BYTES, FILE_LIMIT } from "../admin-tools.mjs";
 import { tools, validate } from "../worker/tool-catalog.mjs";
 
 const sha256 = (data) => createHash("sha256").update(data).digest("hex");
@@ -19,6 +19,10 @@ test("MCP advertises and validates timeouts, file chunks and key aliases", () =>
   assert.doesNotThrow(() => validate("file_write_chunk", args));
   assert.throws(() => validate("file_write_chunk", { ...args, data_base64: block + "AAAA" }));
   assert.throws(() => validate("file_write_chunk", { ...args, offset: -1 }));
+  assert.doesNotThrow(() => validate("file_open", { path: "C:\\data.bin", mode: "read", transfer_id: randomUUID() }));
+  assert.throws(() => validate("file_open", { path: "C:\\data.bin", mode: "read", transfer_id: "../bad" }));
+  assert.throws(() => validate("file_open", { path: "C:\\data.bin", mode: "write", size: FILE_LIMIT + 1,
+    sha256: "a".repeat(64) }));
   assert.doesNotThrow(() => validate("keyboard_keys", { keys: ["Ctrl", "A"] }));
   assert.doesNotThrow(() => validate("powershell_run", { script: "Get-Date", timeout_ms: 600_000 }));
   assert.throws(() => validate("powershell_run", { script: "Get-Date", timeout_ms: 600_001 }));
@@ -77,6 +81,64 @@ test("Windows file transfer publishes only verified new files and handles a repe
     assert.equal(await readFile(race, "utf8"), "existing");
     await hub.file_close({ transfer_id: pending });
     assert(!(await readdir(folder)).some((name) => name.endsWith(".part")));
+  } finally {
+    for (const file of await readdir(folder)) await unlink(join(folder, file));
+    await rmdir(folder);
+  }
+});
+
+test("file transfer sessions resume by ID and re-approve each reopened endpoint", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "terminal-hub-resume-"));
+  const sourcePath = join(folder, "source.bin");
+  const destinationPath = join(folder, "destination.bin");
+  const data = Buffer.from("resumable file contents");
+  await writeFile(sourcePath, data);
+  let sourceApprovals = 0, destinationApprovals = 0;
+  const source = adminHandlers({ env, approve: async () => { sourceApprovals++; } });
+  const destination = adminHandlers({ env, approve: async () => { destinationApprovals++; } });
+  const transferId = randomUUID();
+  try {
+    const input = await source.file_open({ path: sourcePath, mode: "read", transfer_id: transferId });
+    assert.equal(input.size, data.length);
+    assert.equal(input.sha256, sha256(data));
+    const output = await destination.file_open({ path: destinationPath, mode: "write", size: data.length,
+      sha256: input.sha256, transfer_id: transferId });
+    assert.equal(output.offset, 0);
+    assert.equal(output.complete, false);
+
+    const first = data.subarray(0, 7);
+    await destination.file_write_chunk({ transfer_id: transferId, offset: 0, data_base64: first.toString("base64") });
+    const resumedOutput = await destination.file_open({ path: destinationPath, mode: "write", size: data.length,
+      sha256: input.sha256, transfer_id: transferId });
+    assert.equal(resumedOutput.offset, first.length);
+    assert.equal(resumedOutput.complete, false);
+    const resumedInput = await source.file_open({ path: sourcePath, mode: "read", transfer_id: transferId });
+    assert.equal(resumedInput.sha256, input.sha256);
+    assert.equal(sourceApprovals, 2);
+    assert.equal(destinationApprovals, 2);
+
+    const rest = await source.file_read_chunk({ transfer_id: transferId, offset: first.length,
+      length: data.length - first.length });
+    await destination.file_write_chunk({ transfer_id: transferId, offset: first.length,
+      data_base64: rest.data_base64 });
+    const committed = await destination.file_commit({ transfer_id: transferId });
+    assert.equal(committed.sha256, sha256(data));
+    assert.deepEqual(await readFile(destinationPath), data);
+    assert.deepEqual(await destination.file_commit({ transfer_id: transferId }), committed);
+    const replay = await destination.file_open({ path: destinationPath, mode: "write", size: data.length,
+      sha256: input.sha256, transfer_id: transferId });
+    assert.equal(replay.offset, data.length);
+    assert.equal(replay.complete, true);
+    assert.equal(destinationApprovals, 3);
+
+    await assert.rejects(destination.file_open({ path: join(folder, "other.bin"), mode: "write",
+      size: data.length, sha256: input.sha256, transfer_id: transferId }), /Идентификатор передачи/);
+    await assert.rejects(destination.file_open({ path: join(folder, "too-large.bin"), mode: "write",
+      size: FILE_LIMIT + 1, sha256: input.sha256, transfer_id: randomUUID() }), /недопустимы/);
+    await source.file_close({ transfer_id: transferId });
+    await destination.file_close({ transfer_id: transferId });
+    assert.equal(sourceApprovals, 2);
+    assert.equal(destinationApprovals, 3);
   } finally {
     for (const file of await readdir(folder)) await unlink(join(folder, file));
     await rmdir(folder);

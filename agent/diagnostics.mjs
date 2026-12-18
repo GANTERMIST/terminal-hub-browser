@@ -5,6 +5,8 @@ import os from "node:os";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { join } from "node:path";
+import project from "./project.json" with { type: "json" };
+import { dnsStatus, directHttpsStatus } from "./network-diagnostics.mjs";
 const run = promisify(execFile);
 const ps = join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
 const get = async (script) => {
@@ -23,6 +25,24 @@ const memory = () => ({
 });
 const cpu = () => ({ model: os.cpus()[0]?.model, logicalCores: os.cpus().length });
 const state=join(process.env.LOCALAPPDATA,"TerminalHub");
+export async function connectionDiagnostic(
+  readStatus = async () => JSON.parse(await readFile(join(state,"status.json"),"utf8")),
+  resolveDns = dnsStatus,
+  probeHttps = directHttpsStatus,
+) {
+  const {at,online,acceptingJobs,outboxBlocked,notifications,paused,build,failedPolls,lastFailure,pollWaitMs,transport}=await readStatus();
+  const transportOnline = online === true;
+  const blocked = outboxBlocked === true;
+  const host = new URL(project.workerOrigin).hostname;
+  const [dns, directHttps] = await Promise.all([resolveDns(host), probeHttps(project.workerOrigin)]);
+  return {
+    age_ms:Date.now()-at,online:transportOnline && !blocked,transportOnline,
+    acceptingJobs:acceptingJobs !== false && !blocked,outboxBlocked:blocked,notifications,paused,build,
+    failedPolls,lastFailure,pollWaitMs,transport,
+    dns,
+    directHttps,
+  };
+}
 export async function summaries(){
   const f=await open(join(state,"agent.log"),"r");
   try{
@@ -33,10 +53,7 @@ export async function summaries(){
 }
 const queries = {
   get_logs:summaries,
-  connection_diagnostics:async()=>{
-    const {at,online,notifications,paused,build}=JSON.parse(await readFile(join(state,"status.json"),"utf8"));
-    return {age_ms:Date.now()-at,online,notifications,paused,build};
-  },
+  connection_diagnostics:connectionDiagnostic,
   system_status: async () => ({
     device: os.hostname(),
     os: os.version(),

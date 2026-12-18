@@ -24,7 +24,8 @@ const labels={git_version:"Версия Git",powershell_version:"Версия Po
 Object.assign(labels, {
  powershell_run:"Выполнение PowerShell",process_start:"Запуск процесса",process_stop:"Остановка процесса",
  directory_list:"Просмотр папок на дисках",file_open:"Открытие передачи файла",file_read_chunk:"Чтение блока файла",
- file_write_chunk:"Запись блока файла",file_commit:"Завершение записи файла",file_close:"Закрытие передачи файла"
+ file_write_chunk:"Запись блока файла",file_commit:"Завершение записи файла",file_close:"Закрытие передачи файла",
+ start_process:"Запуск терминальной сессии",read_process_output:"Чтение вывода сессии",interact_with_process:"Ввод в сессию",list_sessions:"Список терминальных сессий",terminate_process:"Остановка терминальной сессии"
 });
 const $=s=>document.querySelector(s);
 function el(tag,text="",cls=""){const e=document.createElement(tag);e.textContent=text;e.className=cls;return e}

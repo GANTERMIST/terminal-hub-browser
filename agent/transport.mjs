@@ -1,4 +1,68 @@
 import { Agent, EnvHttpProxyAgent, fetch } from "undici";
+import project from "./project.json" with { type: "json" };
+
+const safeCode = /^(?:UND_ERR_[A-Z_]{1,32}|E[A-Z0-9_]{1,40}|ERR_[A-Z0-9_]{1,64}|CERT_[A-Z0-9_]{1,48}|UNABLE_TO_[A-Z0-9_]{1,48}|SELF_SIGNED_CERT_IN_CHAIN|DEPTH_ZERO_SELF_SIGNED_CERT|TimeoutError|AbortError|SyntaxError|Error|TypeError)$/;
+
+export function connectionFailure(error) {
+  const cause = error?.cause?.errors?.[0] ?? error?.cause ?? error;
+  const value = [error?.code, cause?.code, error?.name, cause?.name]
+    .find(candidate => typeof candidate === "string");
+  const code = safeCode.test(value ?? "") ? value : "unknown";
+  const status = Number.isInteger(error?.status) ? error.status : undefined;
+  const dns = /^(?:ENOTFOUND|EAI_AGAIN|ENODATA|EAI_FAIL|ERR_DNS_TIMEOUT)$/.test(code);
+  const tls = /^(?:CERT_|ERR_TLS_|ERR_SSL_|UNABLE_TO_|SELF_SIGNED_CERT_IN_CHAIN|DEPTH_ZERO_SELF_SIGNED_CERT|EPROTO$)/.test(code);
+  const phase = status === 401 || status === 403 ? "http_auth"
+    : status === 429 ? "http_rate_limit"
+    : status >= 500 ? "http_server"
+    : status ? "http_response"
+    : dns ? "dns"
+    : tls ? "tls"
+    : code === "UND_ERR_CONNECT_TIMEOUT" || code === "ETIMEDOUT" ? "connect_timeout"
+    : code === "UND_ERR_HEADERS_TIMEOUT" || code === "UND_ERR_BODY_TIMEOUT" || code === "TimeoutError" ? "request_timeout"
+    : code === "ECONNRESET" || code === "ECONNREFUSED" || code === "EHOSTUNREACH" || code === "ENETUNREACH" ? "network"
+    : code === "SyntaxError" ? "response_parse"
+    : "unknown";
+  return { phase, code, ...(status === undefined ? {} : { status }) };
+}
+
+function noProxyMatches(origin, env) {
+  const value = env.no_proxy ?? env.NO_PROXY ?? "";
+  if (value === "*") return true;
+  const url = new URL(origin);
+  const hostname = url.host.replace(/:\d*$/, "").toLowerCase();
+  const port = Number.parseInt(url.port, 10) || (url.protocol === "https:" ? 443 : url.protocol === "http:" ? 80 : 0);
+  for (const entry of value.split(/[,\s]/)) {
+    if (!entry) continue;
+    const parsed = entry.match(/^(.+):(\d+)$/);
+    const entryPort = parsed ? Number.parseInt(parsed[2], 10) : 0;
+    const entryHost = (parsed ? parsed[1] : entry).replace(/^\*?\./, "").toLowerCase();
+    if (entryPort && entryPort !== port) continue;
+    if (hostname === entryHost || hostname.endsWith(`.${entryHost}`)) return true;
+  }
+  return false;
+}
+
+export function transportConfiguration(env = process.env, argv = process.execArgv, origin = project.workerOrigin) {
+  const httpProxy = env.http_proxy ?? env.HTTP_PROXY;
+  const httpsProxy = env.https_proxy ?? env.HTTPS_PROXY;
+  const pollProxyConfigured = Boolean(httpsProxy || httpProxy);
+  const websocketProxyConfigured = Boolean(env.HTTPS_PROXY || env.ALL_PROXY);
+  const httpProxyEnabled = env.NODE_USE_ENV_PROXY === "1" || argv.includes("--use-env-proxy");
+  const websocketDisabled = env.HUB_HTTP_ONLY === "1";
+  const noProxyMatched = noProxyMatches(origin, env);
+  return {
+    https: {
+      mode: httpProxyEnabled && pollProxyConfigured
+        ? noProxyMatched ? "no_proxy" : "environment"
+        : "direct",
+      proxyConfigured: pollProxyConfigured,
+    },
+    websocket: {
+      mode: websocketDisabled ? "disabled" : websocketProxyConfigured ? "environment" : "direct",
+      proxyConfigured: websocketProxyConfigured,
+    },
+  };
+}
 
 export function failureSummary(error) {
   const code = /^(?:UND_ERR_[A-Z_]{1,32}|E(?:CONNRESET|CONNREFUSED|TIMEDOUT|NOTFOUND|AI_AGAIN|PIPE|HOSTUNREACH|NETUNREACH)|RESULT_REJECTED|SyntaxError|TimeoutError|AbortError|Error|TypeError)$/.test(error?.code) ? error.code : 'unknown';

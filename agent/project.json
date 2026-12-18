@@ -2,7 +2,8 @@
   "repository": "GANTERMIST/terminal-hub-browser",
   "workerOrigin": "https://terminal-hub.owerkilsowerkil.workers.dev",
   "version": "2.0.0-preview",
-  "build": 14,
+  "build": 20,
+  "maxParallelJobs": 20,
   "channel": "updates-windows",
   "aliases": {
     "local": "ar",

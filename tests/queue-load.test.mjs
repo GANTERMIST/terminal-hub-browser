@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { setup, TerminalHub } from './queue-fixture.mjs';
+import { acceptCapacityGrant } from '../agent/polling.mjs';
 import project from '../agent/project.json' with { type: 'json' };
 
 const result = { content: [{ type: 'text', text: 'ok' }] };
@@ -151,6 +152,80 @@ test('two devices sustain 100 four-job waves without overlap or duplicate claims
   }
   assert.equal(ids.size, 800);
   assert.equal(db.prepare("SELECT COUNT(*) AS count FROM jobs WHERE state='done'").get().count, 800);
+  db.close();
+});
+
+test('preview16 negotiates twenty slots while legacy agents remain limited to four', async () => {
+  assert.equal(project.maxParallelJobs, 20);
+  const { h: hub, db } = setup();
+  const jobSession = crypto.randomUUID();
+  let pollSequence = 0;
+  let agentCapacity = 4;
+  const active = [];
+  const report = () => hub.poll('ar', active.length > 0, 1, {
+    capacity: agentCapacity,
+    maxCapacity: project.maxParallelJobs,
+    jobSession,
+    pollSequence: ++pollSequence,
+    activeJobIds: [...active],
+    activeJobId: active[0] ?? null,
+  });
+
+  await report();
+  assert.equal((await hub.list())[0].capacity, 20);
+  const queued = await Promise.all(Array.from({ length: 20 }, () => hub.queue('ar', 'git_version', {})));
+  await assert.rejects(hub.queue('ar', 'git_version', {}), /pending/);
+
+  for (const expected of queued) {
+    const job = await report();
+    assert.equal(job.id, expected);
+    assert.equal(job.capacity, 20);
+    agentCapacity = acceptCapacityGrant(job, agentCapacity);
+    assert.equal(agentCapacity, 20);
+    active.push(job.id);
+  }
+  assert.equal(active.length, 20);
+  assert.equal(await report(), null);
+  for (const id of active) assert.equal(await hub.finish('ar', id, result), true);
+
+  const legacySession = crypto.randomUUID();
+  const legacy = (activeJobIds = []) => hub.poll('ar', activeJobIds.length > 0, 1, {
+    capacity: 4,
+    jobSession: legacySession,
+    activeJobIds,
+    activeJobId: activeJobIds[0] ?? null,
+  });
+  await legacy();
+  const oldJobs = await Promise.all(Array.from({ length: 4 }, () => hub.queue('ar', 'git_version', {})));
+  await assert.rejects(hub.queue('ar', 'git_version', {}), /pending/);
+  const oldActive = [];
+  for (const expected of oldJobs) {
+    const job = await legacy(oldActive);
+    assert.equal(job.id, expected);
+    assert.equal(Object.hasOwn(job, 'capacity'), false);
+    assert.equal(acceptCapacityGrant(job, 4), 4);
+    oldActive.push(job.id);
+  }
+  for (const id of oldActive) assert.equal(await hub.finish('ar', id, result), true);
+  db.close();
+});
+
+test('capacity upgrade requires an explicit modern grant and invalid reports fail closed', async () => {
+  assert.equal(acceptCapacityGrant({ parallel: true }, 4), 4);
+  assert.equal(acceptCapacityGrant({ capacity: 20 }, 4), 4);
+  assert.equal(acceptCapacityGrant({ parallel: true, capacity: 20 }, 4), 20);
+
+  const { h: hub, db } = setup();
+  await hub.poll('ar', false);
+  const id = await hub.queue('ar', 'git_version', {});
+  const invalid = await hub.poll('ar', false, 1, {
+    capacity: 20,
+    jobSession: crypto.randomUUID(),
+    activeJobIds: [],
+    activeJobId: null,
+  });
+  assert.equal(invalid, null);
+  assert.equal(hub.status(id).state, 'queued');
   db.close();
 });
 
@@ -354,5 +429,62 @@ test('chunk result TTL applies independently to every cold result reader', async
       else assert.deepEqual(value.result ?? value, result);
       db.close();
     }
+  }
+});
+
+test("Согласование всех лимитов от 1 до 20 и отказ при некорректном запросе", async () => {
+  const {h, db} = setup();
+  for (let maximum = 1; maximum <= 20; maximum++) {
+    const jobSession = crypto.randomUUID();
+    const active = [];
+    const report = capacity => h.poll("ar", !!active.length, 1, {
+      ...info([...active], jobSession), capacity, maxCapacity: maximum,
+    });
+    await report(4);
+    assert.equal((await h.list())[0].capacity, maximum);
+    const ids = await Promise.all(Array.from({length:maximum}, () => h.queue("ar","git_version",{})));
+    await assert.rejects(h.queue("ar","git_version",{}), /pending/);
+    let capacity = 4;
+    for (const id of ids) {
+      const job = await report(capacity);
+      assert.equal(job.id, id);
+      capacity = acceptCapacityGrant(job,capacity,maximum);
+      assert.equal(capacity, maximum);
+      active.push(id);
+    }
+    assert.equal(await report(capacity), null);
+    for (const id of active) assert.equal(await h.finish("ar",id,result),true);
+  }
+  const id = await h.queue("ar","git_version",{});
+  for (const maxCapacity of [0,21,3.5,"20",null]) {
+    assert.equal(await h.poll("ar",false,1,{...info(),maxCapacity}),null);
+    assert.equal(h.status(id).state,"queued");
+  }
+  assert.equal(acceptCapacityGrant({parallel:true,capacity:20},4,2),4);
+  db.close();
+});
+
+test("Независимые сеансы и передачи различаются после перезапуска без хранения аргументов", async () => {
+  for (const [tool, field, args] of [
+    ["interact_with_process","session_id",{input:"тестовый ввод"}],
+    ["file_write_chunk","transfer_id",{offset:0,data_base64:"dGVzdA=="}],
+  ]) {
+    const {h, db, storage} = setup();
+    await poll(h,"ar");
+    const values = {...args,[field]:crypto.randomUUID()};
+    const id = await h.queue("ar",tool,values);
+    assert.deepEqual((await poll(h,"ar")).args,values);
+    assert.equal(db.prepare("SELECT args FROM jobs WHERE id=?").get(id).args,"{}");
+    const digest = db.prepare("SELECT scope FROM job_scopes WHERE id=?").get(id).scope;
+    assert.match(digest,/^[0-9a-f]{64}$/);
+    const cold = new TerminalHub({storage},{});
+    await poll(cold,"ar",[id]);
+    await assert.rejects(cold.queue("ar",tool,values),/pending/);
+    await assert.rejects(cold.queue("ar","mouse_click",{}),/pending/);
+    const other = await cold.queue("ar",tool,{...values,[field]:crypto.randomUUID()});
+    assert.equal((await poll(cold,"ar",[id])).id,other);
+    for (const job of [other,id]) assert.equal(await cold.finish("ar",job,result),true);
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM job_scopes").get().n,0);
+    db.close();
   }
 });

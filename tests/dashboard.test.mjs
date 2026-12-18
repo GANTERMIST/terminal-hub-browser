@@ -61,6 +61,66 @@ test('summary follows half-open bounds, exact p95, device isolation and late res
   assert.equal((await hub.dashboard())[0].count, 0);
 });
 
+test('tool metrics count errors and repeated finish deliveries without replacing the first result', async context => {
+  const now = Math.floor(Date.now()/60000)*60000;
+  context.mock.timers.enable({apis:['Date'], now});
+  const {h:hub} = setup();
+  await hub.poll('ar', false, 1);
+  const okId = await hub.queue('ar','git_version',{});
+  await hub.poll('ar', false, 1);
+  context.mock.timers.tick(10);
+  const success = {content:[{type:'text',text:'ok'}]};
+  assert.equal(await hub.finish('ar',okId,success,10),true);
+  context.mock.timers.tick(1);
+  assert.equal((await hub.dashboard())[0].retries,0);
+  assert.equal(await hub.finish('ar',okId,{...success,isError:true},10),true);
+  const errorId = await hub.queue('ar','powershell_run',{script:'Get-Date'});
+  await hub.poll('ar', false, 1);
+  context.mock.timers.tick(30);
+  assert.equal(await hub.finish('ar',errorId,{...success,isError:true},30),true);
+  context.mock.timers.tick(1);
+  const row = (await hub.dashboard())[0];
+  assert.equal(row.errors,1);
+  assert.equal(row.retries,1);
+  assert.deepEqual(row.tools.map(({tool,count,errors,retries,average,p95})=>({tool,count,errors,retries,average,p95})),[
+    {tool:'git_version',count:1,errors:0,retries:1,average:10,p95:10},
+    {tool:'powershell_run',count:1,errors:1,retries:0,average:30,p95:30},
+  ]);
+  assert.equal(hub.status(okId).state,'succeeded');
+  assert.deepEqual(hub.status(okId).result,success);
+});
+
+test('tool metrics cleanup removes expired and orphaned rows with their timings', async context => {
+  const now = Date.now();
+  context.mock.timers.enable({apis:['Date'], now});
+  const {h:hub,db} = setup();
+  db.prepare('INSERT INTO timings VALUES (?,?,?,?,?,?)').run('expired','ar',now-30*86400000-1,0,now-30*86400000,1);
+  db.prepare('INSERT INTO tool_metrics VALUES (?,?,?,?)').run('expired','git_version',0,1);
+  db.prepare('INSERT INTO tool_metrics VALUES (?,?,?,?)').run('orphan','git_version',0,1);
+  await hub.poll('ar',false,1);
+  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM timings WHERE id=?').get('expired').count,0);
+  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM tool_metrics').get().count,0);
+});
+
+test('legacy timing rows migrate to tool/error aggregates and cache survives DO reconstruction', async context => {
+  const now = Date.now();
+  context.mock.timers.enable({apis:['Date'], now});
+  const {h:hub,storage,db} = setup(db => {
+    db.exec("CREATE TABLE timings (id TEXT PRIMARY KEY, device TEXT, claimed INTEGER, queued INTEGER, finished INTEGER, execution INTEGER)");
+    db.exec("CREATE TABLE jobs (id TEXT PRIMARY KEY,device TEXT NOT NULL,tool TEXT NOT NULL,args TEXT NOT NULL,state TEXT NOT NULL,created INTEGER NOT NULL,result TEXT)");
+    db.prepare("INSERT INTO timings VALUES (?,?,?,?,?,?)").run('legacy','ar',now-100,5,now,20);
+    db.prepare("INSERT INTO jobs VALUES (?,?,?,?,?,?,?)").run('legacy','ar','powershell_run','{}','done',now-100,JSON.stringify({isError:true,content:[]}));
+  });
+  context.mock.timers.tick(1);
+  const migrated = (await hub.dashboard())[0];
+  assert.equal(migrated.errors,1);
+  assert.equal(migrated.tools[0].tool,'powershell_run');
+  assert.equal(migrated.tools[0].p95,105);
+  const restored = new (hub.constructor)({storage},{});
+  assert.deepEqual((await restored.dashboard())[0],migrated);
+  db.close();
+});
+
 test('panel history uses bounded index searches, including the aggregate returning one row', async context => {
   context.mock.timers.enable({apis:['Date'], now:Date.now()});
   const { h:hub, db, storage } = setup();

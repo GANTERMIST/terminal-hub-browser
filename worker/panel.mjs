@@ -163,8 +163,11 @@ function overview(rows) {
         <div class="device-stats">
           <div><small>Команд</small><b>${r.count == null ? "—" : count(r.count)}</b></div>
           <div><small>В среднем</small><b>${ms(r.average)}</b></div>
+          <div><small>P95</small><b>${ms(r.p95)}</b></div>
           <div><small>Отклик</small><b>${ms(r.online ? r.rtt : null)}</b></div>
         </div>
+        <small>Ошибки ${count(r.errors)} · Повторные доставки ${count(r.retries)}</small>
+        ${r.tools?.length ? `<details class="tool-metrics"><summary>Статистика по инструментам</summary><div>${r.tools.map(tool => `<div class="tool-row"><code>${escape(tool.tool)}</code><span>${count(tool.count)} · ср. ${ms(tool.average)} · P95 ${ms(tool.p95)} · ошибок ${count(tool.errors)} · повторов ${count(tool.retries)}</span></div>`).join("")}</div></details>` : ""}
         ${r.online ? `<small>Активных заданий ${r.pending_jobs?.length ?? 0}/${r.capacity ?? 1}</small>` : `<small>${r.last_seen ? "Последняя связь " + localTime(r.last_seen) : "Нет данных о последней связи"}</small>`}
       </article>`;
     }).join("")}</div>

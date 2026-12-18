@@ -6,8 +6,8 @@ export function terminalCommandAllowed(command, blocked = policy.blockedCommands
   const normalized = command.trim().toLowerCase();
   return !blocked.some(x => x.trim().toLowerCase() === normalized);
 }
-export function localAllowed(source, tool, args = {}) {
-  const list = Object.hasOwn(policy.localTools, source) && policy.localTools[source];
+export function localAllowed(source, tool, args = {}, tools = policy.localTools) {
+  const list = Object.hasOwn(tools, source) && tools[source];
   if (!Array.isArray(list) || !list.includes(tool)) return false;
   return source !== "terminal" || tool !== "run_command" || terminalCommandAllowed(args?.command);
 }

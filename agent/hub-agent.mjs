@@ -1,10 +1,10 @@
 import { createServer } from "node:net";
 import { devices } from "../devices.mjs";
 import project from "./project.json" with { type: "json" };
-import { wakeChannel } from "./monitor.mjs";
+import { observeReconnect, wakeChannel } from "./monitor.mjs";
 import { createPost } from "./transport.mjs";
 import { createJobRunner } from "./jobs.mjs";
-import { pollForever } from "./polling.mjs";
+import { createResourceLimit, pollForever } from "./polling.mjs";
 
 const { HUB_DEVICE: device, HUB_TOKEN: token, HUB_URL: url } = process.env;
 delete process.env.HUB_TOKEN;
@@ -32,11 +32,13 @@ if (process.platform === "win32") {
 
 const http = createPost(url, headers, project.timing);
 const events = wakeChannel(url, headers);
+observeReconnect(events.wake);
 const post = async (path, body) => (await events.request(path, body)) ?? http(path, body);
 await pollForever({
   device,
   post,
   events,
   run: createJobRunner(post),
+  resourceLimit: createResourceLimit(),
   timing: project.timing,
 });

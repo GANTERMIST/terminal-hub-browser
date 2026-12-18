@@ -53,10 +53,10 @@ class HistoryTest(unittest.TestCase):
         self.assertEqual(output.count("uptime"), 1)
         self.assertEqual(output.count("resource_monitor"), 1)
         self.assertIn("Без повторного согласия\n  list_local_mcp\n  uptime\n", output)
-        self.assertIn("только для встроенной папки Codex\n  call_local_mcp/codex/file_info\n"
+        self.assertIn("Разрешены профилем; подтверждение зависит от режима консоли\n  call_local_mcp/codex/file_info\n"
                       "  call_local_mcp/codex/list_files\n  call_local_mcp/codex/search_files\n", output)
-        self.assertIn("для сводки CPU, GPU и памяти\n  resource_monitor\n", output)
-        self.assertIn("По обычным правилам профиля\n  call_local_mcp/codex/write_file\n  powershell_run\n", output)
+        self.assertIn("  powershell_run\n  resource_monitor\n", output)
+        self.assertIn("  call_local_mcp/codex/write_file\n  powershell_run\n", output)
         self.assertNotIn(JOB, output)
         self.assertNotIn(STAMP, output)
 
@@ -88,7 +88,7 @@ class HistoryTest(unittest.TestCase):
             self.policy["resourceMonitorAutoApproveMs"] = delay
             self.assertNotIn("Можно запомнить", self.render())
         self.policy["resourceMonitorAutoApproveMs"] = 10000
-        self.assertIn("для сводки CPU", self.render())
+        self.assertIn("зависит от режима консоли\n  call_local_mcp/codex/file_info\n  resource_monitor", self.render())
         self.assertNotIn("для встроенной папки", self.render())
         self.policy["rememberWorkspace"] = False
         self.policy.pop("rememberMetadata")
@@ -102,7 +102,7 @@ class HistoryTest(unittest.TestCase):
         self.assertNotIn("secret", output)
         self.policy["localTools"]["telegram"] = ["dialogs"]
         output = self.render()
-        self.assertIn("По обычным правилам профиля\n  " + name, output)
+        self.assertIn("зависит от режима консоли\n  " + name, output)
         self.assertNotIn("Недоступны в действующем профиле", output)
 
     def test_missing_files(self):

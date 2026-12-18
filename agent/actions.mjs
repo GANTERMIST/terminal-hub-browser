@@ -15,9 +15,24 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { adminTools } from "../admin-tools.mjs";
 import { adminHandlers, adminSchema } from "./admin.mjs";
+import { createProcessSessions } from "./process-sessions.mjs";
 
 const defaultConfig = new URL("./local-mcp.json", import.meta.url);
 const machineConfig = join(process.env.LOCALAPPDATA, "TerminalHub", "local-mcp.json");
+const modeFile = join(process.env.LOCALAPPDATA, "TerminalHub", "approval-mode.json");
+const sessionIdleMs = 30 * 60 * 1000;
+
+// Это только подпись в каталоге. Решение по каждому вызову принимает консоль.
+async function confirmationMode() {
+  try {
+    const raw = await readFile(modeFile);
+    if (raw.length > 1024) return "manual";
+    const record = JSON.parse(raw);
+    return record?.mode === "auto" && Object.keys(record).length === 1 ? "auto" : "manual";
+  } catch (error) {
+    return error.code === "ENOENT" ? "auto" : "manual";
+  }
+}
 
 function permittedSources(transports) {
   return Object.fromEntries(Object.entries(transports)
@@ -114,6 +129,82 @@ function localSource(config) {
   return new StreamableHTTPClientTransport(url);
 }
 
+function localSessions(server) {
+  const sessions = new Map();
+  let closed = false;
+
+  async function close(source, entry) {
+    if (sessions.get(source) !== entry) return;
+    sessions.delete(source);
+    clearTimeout(entry.timer);
+    await entry.client.close().catch(() => {});
+  }
+
+  async function shutdown() {
+    closed = true;
+    process.stdin.off("end", shutdown);
+    process.off("exit", shutdown);
+    await Promise.all([...sessions].map(([source, entry]) => close(source, entry)));
+  }
+
+  if (server.server) {
+    // StdioServerTransport не вызывает onclose при EOF от родительского процесса.
+    process.stdin.once("end", shutdown);
+    process.once("exit", shutdown);
+    const previous = server.server.onclose;
+    server.server.onclose = () => {
+      previous?.call(server.server);
+      return shutdown();
+    };
+  }
+
+  async function load() {
+    let sources;
+    try {
+      sources = await readConfig();
+      return sources;
+    } finally {
+      await Promise.all([...sessions].map(([source, entry]) => {
+        if (!sources || !Object.hasOwn(sources, source) || JSON.stringify(sources[source]) !== entry.config)
+          return close(source, entry);
+      }));
+    }
+  }
+
+  async function call(source, config, callback) {
+    if (config.persistent !== true || !config.command || !Array.isArray(config.args) || config.builtin)
+      return using(localSource(config), callback);
+    // За время ручного подтверждения профиль мог измениться.
+    const current = await load();
+    const snapshot = JSON.stringify(config);
+    if (closed || !Object.hasOwn(current, source) || JSON.stringify(current[source]) !== snapshot)
+      throw Error("Сеанс MCP закрыт или настройки изменились.");
+    let entry = sessions.get(source);
+    if (entry && entry.config !== snapshot) throw Error("Настройки MCP изменились.");
+    if (!entry) {
+      const client = new Client({ name: "laptop-hub", version: "2.0.0" });
+      entry = { client, config: snapshot, active: 0 };
+      sessions.set(source, entry);
+      client.onclose = client.onerror = () => close(source, entry);
+      entry.ready = client.connect(localSource(config));
+    }
+    clearTimeout(entry.timer);
+    entry.active++;
+    try {
+      await entry.ready;
+      return await callback(entry.client);
+    } catch (error) {
+      await close(source, entry);
+      throw error;
+    } finally {
+      if (--entry.active === 0 && sessions.get(source) === entry)
+        entry.timer = setTimeout(() => close(source, entry), sessionIdleMs).unref();
+    }
+  }
+
+  return { load, call };
+}
+
 function sourceDescription(name, config) {
   const safeName = String(name).replace(/[\x00-\x1f\x7f]/g, "?").slice(0, 80);
   if (config.command && Array.isArray(config.args)) {
@@ -144,6 +235,7 @@ async function exposedTools(client, allow) {
 
 export function attach(server) {
   let browserSession;
+  const mcp = localSessions(server);
   if (visible("list_devices")) server.registerTool("list_devices", { description: "Показать имя этого ноутбука." }, async () =>
     message(JSON.stringify({ local: hostname(), devices: [] }))
   );
@@ -162,16 +254,22 @@ export function attach(server) {
   attachWindows(tool,desktop,safeEnv);
   const approveLocal = (description) => desktop("approve", {}, description);
   const admin = adminHandlers({
-    approve: (description) => desktop("approve_manual", {}, description),
+    approve: (description) => desktop("approve", {}, description),
     env: safeEnv,
   });
+  const sessions = createProcessSessions({ approve: approveLocal, env: safeEnv });
+  const sessionTools = new Set([
+    "start_process", "read_process_output", "interact_with_process", "list_sessions", "terminate_process",
+  ]);
   for (const [name, spec] of Object.entries(adminTools)) {
     tool(name, spec.description, adminSchema(name), async (args,extra) => {
       const progressToken=extra?._meta?.progressToken;
       const progress=progressToken==null ? undefined : (progress,message)=>extra.sendNotification({
         method:"notifications/progress", params:{progressToken,progress,message}
       }).catch(()=>{});
-      const result = await admin[name](args,progress);
+      const result = sessionTools.has(name)
+        ? await sessions[name](args,progress)
+        : await admin[name](args,progress);
       return result.content ? result : message(JSON.stringify(result));
     }, spec.readOnly);
   }
@@ -270,14 +368,17 @@ export function attach(server) {
         timeout: 5000,
         env: safeEnv,
       });
+      const confirmation = await confirmationMode();
       const entries = await Promise.all(
-        Object.entries(await readConfig()).map(async ([name, config]) => {
+        Object.entries(await mcp.load()).map(async ([name, config]) => {
           if (config.builtin === "terminal") return [name, config.tools.includes("run_command") ? [terminalTool] : []];
           if (config.command || typeof config.url === "string") {
             return [name, {
               tools: config.tools,
-              confirmation: "local",
-              status: "Внешний MCP не подключается при обнаружении; вызов выполняется только через call_local_mcp после локального подтверждения.",
+              confirmation,
+              status: confirmation === "auto"
+                ? "Для вызовов через call_local_mcp включено автоподтверждение Terminal Hub."
+                : "Для каждого вызова через call_local_mcp нужно подтверждение в консоли Terminal Hub.",
             }];
           }
           try {
@@ -311,7 +412,7 @@ export function attach(server) {
       timeout_ms: z.number().int().min(1000).max(3_600_000).optional(),
     },
     async (a) => {
-      const sources = await readConfig();
+      const sources = await mcp.load();
       const config = Object.hasOwn(sources, a.source) && sources[a.source];
       if (!config || !localAllowed(a.source, a.tool, a.args))
         throw Error("Инструмент не разрешён на устройстве.");
@@ -341,7 +442,7 @@ export function attach(server) {
       await approveLocal(description);
       if (workspace)
         await verifyHash(new URL("./codex-workspace.mjs", import.meta.url), integrity["codex-workspace.mjs"]);
-      return using(localSource(config), async (client) => {
+      return mcp.call(a.source, config, async (client) => {
         const managed = a.source === "browseros" && !a.args.session;
         const args = managed && browserSession ? { ...a.args, session: browserSession } : a.args;
         const result = await client.callTool(

@@ -14,6 +14,9 @@ export function validateProject(p){
   }
   if(t.pollMs>=t.queuedMs || t.queuedMs>=t.waitMs || t.pollMs>=t.offlineMs || t.backoffMaxMs<t.pollMs)
     throw Error("Inconsistent timing settings");
+  if (p.maxParallelJobs !== undefined &&
+      (!Number.isSafeInteger(p.maxParallelJobs) || p.maxParallelJobs < 1 || p.maxParallelJobs > 20))
+    throw Error("Invalid maxParallelJobs");
   if(!/^[a-z0-9-]+\/[a-z0-9_.-]+$/i.test(p.repository) || p.repository.includes("..") ||
      !/^https:\/\/[a-z0-9.-]+\.workers\.dev$/.test(p.workerOrigin) ||
      !Number.isSafeInteger(p.build)||p.build<1 ||

@@ -18,29 +18,28 @@ function windows(delay) {
   };
 }
 
-test("Сводка ресурсов использует отдельный таймер только с допустимой задержкой", async () => {
-  for (const delay of [3000, 5000, 10000]) {
+test("Сводка ресурсов следует локальному режиму независимо от прежнего таймера", async () => {
+  for (const delay of [3000, 5000, 10000, undefined, null, false, true, "3000", 0, 2999, 3000.1, 10001, NaN, Infinity]) {
     assert.deepEqual(await windows(delay)("resource_monitor"),
-      ["approve_resources", {}, "Загрузка CPU, GPU и памяти"]);
-  }
-  for (const delay of [undefined, null, false, true, "3000", 0, 2999, 3000.1, 10001, NaN, Infinity]) {
-    assert.equal((await windows(delay)("resource_monitor"))[0], "approve_manual");
+      ["approve", {}, "Загрузка CPU, GPU и памяти"]);
   }
 });
 
-test("Посторонние аргументы исключают таймер для сводки ресурсов", async () => {
+test("Лишние параметры не передают консоли право отключить подтверждение", async () => {
   const ask = windows(3000);
   for (const args of [{ pid: 1 }, { text: "" }, { manual: false }, { extra: undefined }, [], Object.create({ pid: 1 })]) {
-    assert.equal((await ask("resource_monitor", args))[0], "approve_manual");
+    const [mode, flags] = await ask("resource_monitor", args);
+    assert.equal(mode, "approve");
+    assert.deepEqual(flags, {});
   }
 });
 
-test("Буфер обмена, окна и процессы всегда требуют ручного согласия", async () => {
+test("Буфер, окна и процессы запрашивают локальное подтверждение до обращения к Windows", async () => {
   const ask = windows(5000);
-  for (const name of ["clipboard_read", "window_list", "list_processes"]) {
-    assert.equal((await ask(name))[0], "approve_manual");
-  }
-  assert.deepEqual(await ask("window_focus", { pid: 12 }), ["approve_manual", {}, "Переключить окно PID 12"]);
+  assert.deepEqual(await ask("clipboard_read"), ["approve", {}, "Прочитать текст буфера обмена"]);
+  assert.deepEqual(await ask("window_list"), ["approve", {}, "Список окон с заголовками"]);
+  assert.deepEqual(await ask("list_processes"), ["approve", {}, "Список процессов"]);
+  assert.deepEqual(await ask("window_focus", { pid: 12 }), ["approve", {}, "Переключить окно PID 12"]);
   assert.deepEqual(await ask("clipboard_write", { text: "Пример" }),
-    ["approve_manual", {}, "Заменить текст буфера обмена\nПример"]);
+    ["approve", {}, "Заменить текст буфера обмена\nПример"]);
 });

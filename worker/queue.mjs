@@ -8,6 +8,11 @@ import project from "../agent/project.json" with {type:"json"};
 const QUEUE_TTL = project.timing.queuedMs;
 const IDLE_PROOF_MS = Math.max(10000, 2 * project.timing.pollMs);
 const SESSION_ID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
+// Старые агенты сообщают четыре слота. С новыми согласуем меньший из двух пределов.
+const LEGACY_CAPACITY = 4;
+const MAX_CAPACITY = Number.isSafeInteger(project.maxParallelJobs)
+  ? Math.max(1, Math.min(20, project.maxParallelJobs))
+  : LEGACY_CAPACITY;
 const EXECUTION_TTL = 2 * 60 * 60_000;
 const RESULT_TTL = 24 * 60 * 60_000;
 const METRICS_TTL = 30 * 86400000;
@@ -19,15 +24,27 @@ const independent = new Set(["git_version","powershell_version","disk_free","sys
   "list_local_mcp","powershell_run"]);
 function lane(tool,args) {
   if (independent.has(tool)) return "independent";
+  if (["read_process_output","interact_with_process","terminate_process"].includes(tool))
+    return SESSION_ID.test(args.session_id ?? "") ? "terminal:"+args.session_id.toLowerCase() : "exclusive";
+  if (["file_read_chunk","file_write_chunk","file_commit","file_close"].includes(tool))
+    return SESSION_ID.test(args.transfer_id ?? "") ? "file:"+args.transfer_id.toLowerCase() : "exclusive";
+  if (tool === "directory_list") return "independent";
+  if (tool === "start_process" || tool === "list_sessions") return "independent";
   if (tool === "call_local_mcp" && typeof args.source === "string" &&
       !["browser","browseros","browseros-codex","my_codex_browser","browseros-neo","soundcraft","artcraft","codex"].includes(args.source))
     return "mcp:"+args.source;
   return "exclusive";
 }
-function compatible(name,args,others) {
-  const key=lane(name,args);
+// Для занятых сеансов и передач достаточно отпечатка UUID. Аргументы удаляются при выдаче.
+async function scopeFor(tool, args) {
+  const key = lane(tool, args);
+  if (!key.startsWith("terminal:") && !key.startsWith("file:")) return null;
+  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
+  return Array.from(new Uint8Array(hash), n => n.toString(16).padStart(2, "0")).join("");
+}
+function compatible(key,others) {
   return others.every(row=>{
-    const other=lane(row.tool,JSON.parse(row.args));
+    const other=row.scope ?? lane(row.tool,JSON.parse(row.args));
     return key!=="exclusive" && other!=="exclusive" && (key==="independent" || key!==other);
   });
 }
@@ -44,6 +61,7 @@ export class TerminalHub extends DurableObject {
     this.commandHistory = new Map();
     this.sql.exec("CREATE TABLE IF NOT EXISTS network_samples (device TEXT, minute INTEGER, rtt INTEGER, PRIMARY KEY(device,minute))");
     this.sql.exec("CREATE TABLE IF NOT EXISTS timings (id TEXT PRIMARY KEY, device TEXT, claimed INTEGER, queued INTEGER, finished INTEGER, execution INTEGER)");
+    this.sql.exec("CREATE TABLE IF NOT EXISTS tool_metrics (id TEXT PRIMARY KEY, tool TEXT NOT NULL, outcome INTEGER NOT NULL, finish_attempts INTEGER NOT NULL)");
     this.sql.exec("CREATE INDEX IF NOT EXISTS timings_device_finished ON timings(device,finished)");
     this.sql.exec("CREATE TABLE IF NOT EXISTS connections (device TEXT, opened INTEGER)");
     this.sql.exec("CREATE INDEX IF NOT EXISTS connections_opened ON connections(opened)");
@@ -56,6 +74,12 @@ export class TerminalHub extends DurableObject {
     this.sql.exec(
       "CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY,device TEXT NOT NULL,tool TEXT NOT NULL,args TEXT NOT NULL,state TEXT NOT NULL,created INTEGER NOT NULL,result TEXT)"
     );
+    this.sql.exec("CREATE TABLE IF NOT EXISTS job_scopes (id TEXT PRIMARY KEY,scope TEXT NOT NULL)");
+    this.sql.exec("CREATE TABLE IF NOT EXISTS metrics_migrations (version INTEGER PRIMARY KEY)");
+    if (!Array.from(this.sql.exec("SELECT version FROM metrics_migrations WHERE version=1")).length) {
+      this.sql.exec("INSERT OR IGNORE INTO tool_metrics SELECT timings.id,jobs.tool,CASE WHEN json_valid(jobs.result) AND json_extract(jobs.result,'$.isError')=1 THEN 1 ELSE 0 END,1 FROM timings JOIN jobs ON jobs.id=timings.id WHERE timings.finished IS NOT NULL");
+      this.sql.exec("INSERT OR IGNORE INTO metrics_migrations VALUES (1)");
+    }
     this.sql.exec("CREATE TABLE IF NOT EXISTS panel_sessions (digest TEXT PRIMARY KEY, expires INTEGER NOT NULL)");
     this.sql.exec("CREATE TABLE IF NOT EXISTS paused_devices (id TEXT PRIMARY KEY)");
     this.sql.exec("CREATE TABLE IF NOT EXISTS claim_sessions (device TEXT PRIMARY KEY,session TEXT,sequence INTEGER,snapshot TEXT,since INTEGER)");
@@ -124,8 +148,10 @@ export class TerminalHub extends DurableObject {
     const buckets = Array.from({length:size}, () => ({ totals:[], sum:0, queue:0, execution:0, known:true }));
     const totals = [];
     let last, sum = 0, oldest = Infinity;
+    const perTool = new Map();
+    let errors = 0, retries = 0;
     for (const sample of this.sql.exec(
-      "SELECT queued,execution,finished,finished-claimed+queued AS total FROM timings WHERE device=? AND finished>=? AND finished<? ORDER BY finished DESC",
+      "SELECT tool,outcome,finish_attempts,queued,execution,finished,finished-claimed+queued AS total FROM timings LEFT JOIN tool_metrics USING(id) WHERE device=? AND finished>=? AND finished<? ORDER BY finished DESC",
       device, since, end
     )) {
       last ??= sample;
@@ -136,6 +162,15 @@ export class TerminalHub extends DurableObject {
       sum += sample.total;
       bucket.sum += sample.total;
       bucket.queue += sample.queued;
+      let metric = perTool.get(sample.tool ?? "unknown");
+      if (!metric) perTool.set(sample.tool ?? "unknown", metric = { count:0, errors:0, retries:0, totals:[], sum:0 });
+      metric.count++;
+      metric.totals.push(sample.total);
+      metric.sum += sample.total;
+      if (sample.outcome === 1) { metric.errors++; errors++; }
+      const repeated = Math.max(0, (sample.finish_attempts ?? 1) - 1);
+      metric.retries += repeated;
+      retries += repeated;
       if (sample.execution == null || sample.total < sample.queued + sample.execution) bucket.known = false;
       else bucket.execution += sample.execution;
     }
@@ -148,7 +183,12 @@ export class TerminalHub extends DurableObject {
         transfer:bucket.known ? mean(bucket.sum-bucket.queue-bucket.execution) : null };
     });
     const count = totals.length;
-    const summary = { commands, last, count, average:count ? Math.round(sum/count) : null, p95:percentile(totals) };
+    const tools = [...perTool.entries()].map(([tool, metric]) => ({
+      tool, count:metric.count, errors:metric.errors, retries:metric.retries,
+      average:Math.round(metric.sum/metric.count), p95:percentile(metric.totals),
+    })).sort((a,b) => b.count-a.count || a.tool.localeCompare(b.tool));
+    const summary = { commands, last, count, average:count ? Math.round(sum/count) : null,
+      p95:percentile(totals), errors, retries, tools };
     this.commandHistory.set(device, { since, end, interval, oldest, summary });
     return summary;
   }
@@ -196,7 +236,7 @@ export class TerminalHub extends DurableObject {
   webSocketError() {}
   progress(device,id,preview) {
     if(typeof preview!=="string" || preview.length>2048 || typeof id!=="string") return false;
-    const row=Array.from(this.sql.exec("SELECT id FROM jobs WHERE device=? AND id=? AND state='claimed' AND tool='powershell_run' AND created>?",device,id,Date.now()-EXECUTION_TTL))[0];
+    const row=Array.from(this.sql.exec("SELECT id FROM jobs WHERE device=? AND id=? AND state='claimed' AND tool IN ('powershell_run','read_process_output') AND created>?",device,id,Date.now()-EXECUTION_TTL))[0];
     if(!row) return false;
     this.previews.set(id,{device,id,preview,at:Date.now()});
     return true;
@@ -246,19 +286,28 @@ export class TerminalHub extends DurableObject {
         this.expire(now);
         this.sql.exec("DELETE FROM network_samples WHERE minute<?", Math.floor((now-METRICS_TTL)/60000));
         removedTimings = this.sql.exec("DELETE FROM timings WHERE claimed<?", now-METRICS_TTL).rowsWritten;
+        this.sql.exec("DELETE FROM tool_metrics WHERE NOT EXISTS (SELECT 1 FROM timings WHERE timings.id=tool_metrics.id)");
         this.sql.exec("DELETE FROM connections WHERE opened<?", now-METRICS_TTL);
         this.sql.exec("DELETE FROM jobs WHERE created < ?", now - RESULT_TTL);
+        this.sql.exec("DELETE FROM job_scopes WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE jobs.id=job_scopes.id AND state IN ('queued','claimed'))");
         this.sql.exec("DELETE FROM jobs WHERE tool='file_read_chunk' AND state='done' AND created < ?", now - FILE_CHUNK_TTL);
       }
       const state = busy ? 1 : 0;
       const write = !prev || prev.busy !== state || now - prev.persisted >= 20000;
       const wasPaused = prev?.paused ?? !!Array.from(this.sql.exec("SELECT 1 FROM paused_devices WHERE id=?", id)).length;
-      const parallel = info.capacity===4 && Array.isArray(info.activeJobIds) && info.activeJobIds.length<=4 &&
+      const modernCapacity = Number.isSafeInteger(info.maxCapacity) && info.maxCapacity >= 1 && info.maxCapacity <= 20;
+      const agreed = Math.min(MAX_CAPACITY, modernCapacity ? info.maxCapacity : LEGACY_CAPACITY);
+      const reportedCapacity = modernCapacity
+        ? ([LEGACY_CAPACITY, agreed].includes(info.capacity) ? Math.min(info.capacity, agreed) : 0)
+        : (info.maxCapacity === undefined && info.capacity === LEGACY_CAPACITY ? agreed : 0);
+      const parallel = reportedCapacity > 0 && Array.isArray(info.activeJobIds) &&
+        info.activeJobIds.length<=reportedCapacity &&
         new Set(info.activeJobIds).size===info.activeJobIds.length &&
         info.activeJobIds.every(id=>typeof id==="string" && SESSION_ID.test(id)) &&
         busy===(info.activeJobIds.length>0) && (info.activeJobIds[0]??null)===info.activeJobId;
       const legacyIdle = !busy && info.capacity == null && info.activeJobIds == null && info.activeJobId === null;
-      const malformed = (info.capacity === 4 && !parallel) || (info.busy !== undefined && info.busy !== busy) ||
+      const advertisesCapacity = Object.hasOwn(info, "capacity") || Object.hasOwn(info, "maxCapacity");
+      const malformed = (advertisesCapacity && !parallel) || (info.busy !== undefined && info.busy !== busy) ||
         (info.paused !== undefined && typeof info.paused !== 'boolean');
       const paused = info.paused === true || (wasPaused && (info.paused !== false || malformed));
       const active = parallel ? info.activeJobIds : [];
@@ -282,7 +331,10 @@ export class TerminalHub extends DurableObject {
       if (prev?.minute !== minute || (prev?.rtt == null && rtt != null)) {
         this.sql.exec("INSERT OR REPLACE INTO network_samples VALUES (?,?,?)", id, minute, rtt);
       }
-      observation = { id, owner, claims, session, sequence, capacity:parallel?4:1, minute, rtt, ws, capture: info.capture === true, last_seen: now, busy: state, admin, build: typeof info.build==="string" && /^[0-9][a-zA-Z0-9.-]{0,47}$/.test(info.build)?info.build:null, paused, persisted: write ? now : prev.persisted };
+      const loadLimit = modernCapacity && Number.isSafeInteger(info.loadLimit) && info.loadLimit >= 1
+        ? Math.min(agreed,info.loadLimit) : agreed;
+      const availableCapacity = parallel ? loadLimit : 1;
+      observation = { id, owner, claims, session, sequence, capacity:availableCapacity, minute, rtt, ws, capture: info.capture === true, last_seen: now, busy: state, admin, build: typeof info.build==="string" && /^[0-9][a-zA-Z0-9.-]{0,47}$/.test(info.build)?info.build:null, paused, persisted: write ? now : prev.persisted };
       if (write)
         this.sql.exec(
           "INSERT INTO devices VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET last_seen=excluded.last_seen,busy=excluded.busy",
@@ -318,21 +370,21 @@ export class TerminalHub extends DurableObject {
         observation.claims = [...active];
         saveOwner();
       } else if ((claims.length && (owner.snapshot != null || sequence != null)) || paused !== wasPaused) saveOwner();
-      if (paused || malformed || (busy && (!parallel || active.length>=4))) return null;
+      if (paused || malformed || (busy && (!parallel || active.length>=Math.min(reportedCapacity,availableCapacity)))) return null;
       const hint = parallel && info.queueHint === true;
       const [j, next] = Array.from(
         this.sql.exec(
-          "SELECT id,tool,args,created FROM jobs WHERE device=? AND state='queued' AND created>? ORDER BY created,rowid LIMIT 2",
+          "SELECT jobs.id,tool,args,created,scope FROM jobs LEFT JOIN job_scopes USING(id) WHERE device=? AND state='queued' AND created>? ORDER BY created,jobs.rowid LIMIT 2",
           id,
           now - QUEUE_TTL
         )
       );
       if (!j) return null;
-      const running=Array.from(this.sql.exec("SELECT id,tool,args FROM jobs WHERE device=? AND state='claimed' AND created>?",id,now-EXECUTION_TTL));
+      const running=Array.from(this.sql.exec("SELECT jobs.id,tool,args,scope FROM jobs LEFT JOIN job_scopes USING(id) WHERE device=? AND state='claimed' AND created>?",id,now-EXECUTION_TTL));
       if (parallel && running.length !== info.activeJobIds.length) return null;
-      if (running.length && (!parallel || running.length>=4 ||
+      if (running.length && (!parallel || running.length>=reportedCapacity ||
           !running.every(row=>info.activeJobIds.includes(row.id)) ||
-          !compatible(j.tool,JSON.parse(j.args),running))) return null;
+          !compatible(j.scope ?? lane(j.tool,JSON.parse(j.args)),running))) return null;
       if (running.length && !sameSession) return null;
       if (Object.hasOwn(adminTools, j.tool) && admin !== ADMIN_PROTOCOL) return null;
       if (observation.owner === owner) saveOwner();
@@ -343,7 +395,7 @@ export class TerminalHub extends DurableObject {
         this.sql.exec("UPDATE jobs SET state='claimed' WHERE id=?", j.id);
       }
       this.sql.exec("INSERT INTO timings VALUES (?,?,?,?,NULL,NULL)", j.id, id, now, Math.max(0, now-j.created));
-      return { ...(parallel ? {parallel:true} : {}), ...(hint ? {more:!!next} : {}),
+      return { ...(parallel ? {parallel:true, ...(modernCapacity ? {capacity:agreed} : {})} : {}), ...(hint ? {more:!!next} : {}),
         id: j.id, tool: j.tool, args: JSON.parse(j.args) };
     });
     if (cleanup && removedTimings !== undefined) {
@@ -376,13 +428,17 @@ export class TerminalHub extends DurableObject {
       if (!j) return false;
       if (j.state === "claimed" || j.state === "uncertain") {
         this.sql.exec("UPDATE jobs SET state='done',result=? WHERE id=?", encoded, jobId);
+        if (Object.hasOwn(adminTools, j.tool)) this.sql.exec("DELETE FROM job_scopes WHERE id=?", jobId);
         const ms = Number.isSafeInteger(executionMs) && executionMs >= 0 && executionMs <= EXECUTION_TTL ? executionMs : null;
         this.sql.exec("UPDATE timings SET finished=?,execution=? WHERE id=?", Date.now(), ms, jobId);
+        this.sql.exec("INSERT INTO tool_metrics VALUES (?,?,?,1) ON CONFLICT(id) DO UPDATE SET outcome=excluded.outcome", jobId, j.tool, result.isError === true ? 1 : 0);
+      } else {
+        this.sql.exec("UPDATE tool_metrics SET finish_attempts=finish_attempts+1 WHERE id=?", jobId);
       }
       return j;
     });
+    if (previous) this.commandHistory.delete(id);
     if (previous && previous.state !== 'done') {
-      this.commandHistory.delete(id);
       this.previews.delete(jobId);
       const current = this.seen.get(id);
       if (current?.claims) current.claims = current.claims.filter(claim => claim !== jobId);
@@ -399,6 +455,7 @@ export class TerminalHub extends DurableObject {
       if (online.length !== 1) throw Error("Select one online device explicitly");
       target = online[0].device;
     }
+    const scope = await scopeFor(name,args);
     const queued = this.ctx.storage.transactionSync(() => {
       const now = Date.now();
       const device = devices.includes(target) && (this.seen.get(target) ??
@@ -411,12 +468,12 @@ export class TerminalHub extends DurableObject {
         throw Error("Wait for the updated agent to check in: " + target);
       const outstanding = Array.from(
         this.sql.exec(
-          "SELECT tool,args FROM jobs WHERE device=? AND state IN ('queued','claimed') AND created>? AND (state='claimed' OR created>?) LIMIT 4",
-          target, now - EXECUTION_TTL, now - QUEUE_TTL
+          "SELECT tool,args,scope FROM jobs LEFT JOIN job_scopes USING(id) WHERE device=? AND state IN ('queued','claimed') AND created>? AND (state='claimed' OR created>?) LIMIT ?",
+          target, now - EXECUTION_TTL, now - QUEUE_TTL, MAX_CAPACITY + 1
         )
       );
       if (outstanding.length && (outstanding.length >= (this.seen.get(target)?.capacity ?? 1)
-          || !compatible(name,args,outstanding))) throw Error("Device already has a pending command");
+          || !compatible(scope ?? lane(name,args),outstanding))) throw Error("Device already has a pending command");
       const id = crypto.randomUUID();
       this.sql.exec(
         "INSERT INTO jobs VALUES (?,?,?,?,?,?,NULL)",
@@ -427,6 +484,7 @@ export class TerminalHub extends DurableObject {
         "queued",
         now
       );
+      if (scope) this.sql.exec("INSERT INTO job_scopes VALUES (?,?)", id, scope);
       return id;
     });
     for (const socket of this.ctx.getWebSockets?.(target) ?? []) {

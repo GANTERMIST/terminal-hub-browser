@@ -3,7 +3,7 @@ import { hub } from "./http.mjs";
 import { devices, normalize } from "../devices.mjs";
 import { validate } from "./tool-catalog.mjs";
 import { transfer } from "./transfer.mjs";
-import { policy, visible, toolAllowed } from "../policy.mjs";
+import { policy, visible, toolAllowed, localAllowed } from "../policy.mjs";
 import { codexTools } from "./codex-tools.mjs";
 import project from "../agent/project.json" with { type: "json" };
 
@@ -15,9 +15,21 @@ async function submit(env, name, args) {
     args = { device: args.device, ...appCheckArgs(args) };
     name = "powershell_run";
   }
-  if (!toolAllowed(name, args)) throw Error("Tool denied by policy");
   validate(name, args);
-  const target = normalize(args.device);
+  let target = normalize(args.device);
+  if (!toolAllowed(name, args)) {
+    const profiles = policy.deviceLocalTools;
+    if (name !== "call_local_mcp" || !policy.actions.includes(name) || !profiles)
+      throw Error("Tool denied by policy");
+    // Сохраняем выбранное устройство до постановки в очередь, даже если изменится список онлайн.
+    if (!target) {
+      const online = (await hub(env).list()).filter(({ online }) => online);
+      if (online.length !== 1) throw Error("Select one online device explicitly");
+      target = online[0].device;
+    }
+    if (!Object.hasOwn(profiles, target) || !localAllowed(args.source, args.tool, args.args, profiles[target]))
+      throw Error("Tool denied by policy");
+  }
   const { device, ...params } = args;
   if (target && !devices.includes(target)) throw Error("Unknown device");
   const h = hub(env);

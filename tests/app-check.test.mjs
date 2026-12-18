@@ -52,13 +52,16 @@ test("app_check ставит одно задание PowerShell и учитыв�
   };
   const env = { HUB: { idFromName: name => name, get: () => hub } };
   const args = appCheckArgs({ name: request.name });
+  await assert.rejects(execute(env, "app_check", request), /Tool disabled/);
+  assert.equal(calls.length, 0);
+  policy.actions = ["app_check", "powershell_run"];
   assert.deepEqual(await execute(env, "app_check", request), denied);
   assert.deepEqual(calls, [[request.device, "powershell_run", args]]);
   await assert.rejects(execute(env, "app_check", { ...request, script: "Get-Date" }));
   policy.blockedCommands = [args.script];
   await assert.rejects(execute(env, "app_check", request));
   policy.blockedCommands = [];
-  policy.actions = [];
-  await assert.rejects(execute(env, "app_check", request));
+  policy.actions = ["app_check"];
+  await assert.rejects(execute(env, "app_check", request), /denied by policy/);
   assert.equal(calls.length, 1);
 });

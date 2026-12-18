@@ -14,6 +14,7 @@ const run = promisify(execFile);
 const supervisor = fileURLToPath(new URL("./powershell-job.py", import.meta.url));
 const idleMs = 30 * 60_000;
 const maxTransfers = 8;
+const maxCompletedTransfers = 128;
 
 export function adminSchema(name) {
   const { properties, required } = adminTools[name];
@@ -70,6 +71,7 @@ function canonicalBlock(value) {
 
 export function adminHandlers({ approve, env }) {
   const transfers = new Map();
+  const completedTransfers = new Map();
   const processes = new Map();
   const pendingOpens = new Set();
 
@@ -84,8 +86,17 @@ export function adminHandlers({ approve, env }) {
       if (!transfer.busy && Date.now() - transfer.lastAccess >= idleMs)
         discard(id, transfer).catch((error) => console.error("Transfer cleanup:", error.code));
     }
+    for (const [id, transfer] of completedTransfers)
+      if (Date.now() - transfer.lastAccess >= idleMs) completedTransfers.delete(id);
   }, 60_000);
   cleanup.unref();
+
+  function rememberCompleted(id, transfer) {
+    completedTransfers.delete(id);
+    completedTransfers.set(id, transfer);
+    while (completedTransfers.size > maxCompletedTransfers)
+      completedTransfers.delete(completedTransfers.keys().next().value);
+  }
 
   async function useTransfer(id, mode, callback) {
     const transfer = transfers.get(id);
@@ -180,10 +191,12 @@ export function adminHandlers({ approve, env }) {
       return { path: target, entries, next_offset: null };
     },
 
-    async file_open({ path, mode, size, sha256 }) {
+    async file_open({ path, mode, size, sha256, transfer_id }) {
       const requested = absolutePath(path);
-      const id = randomUUID();
-      if (transfers.size + pendingOpens.size >= maxTransfers) throw Error("Достигнут лимит открытых передач.");
+      if (transfer_id !== undefined && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(transfer_id))
+        throw Error("Недопустимый идентификатор передачи.");
+      const id = transfer_id ?? randomUUID();
+      if (pendingOpens.has(id)) throw Error("Передача занята.");
       pendingOpens.add(id);
       try {
         if (mode === "read") {
@@ -193,23 +206,68 @@ export function adminHandlers({ approve, env }) {
           const initial = await stat(target, { bigint: true });
           if (!initial.isFile() || initial.size > BigInt(FILE_LIMIT))
             throw Error("Нужен обычный файл размером до 512 МиБ.");
+          if (completedTransfers.has(id)) throw Error("Идентификатор передачи уже используется.");
+          const existing = transfers.get(id);
+          if (existing) {
+            if (existing.busy || existing.mode !== mode || existing.path !== target || existing.size !== Number(initial.size)
+                || !stableRead(existing.initial, initial)) throw Error("Идентификатор передачи уже используется.");
+            await approve("Продолжить чтение файла " + target + " (" + existing.size + " байт)");
+            if (!stableRead(existing.initial, await existing.handle.stat({ bigint: true })))
+              throw Error("Файл изменился при чтении.");
+            existing.lastAccess = Date.now();
+            return { transfer_id: id, size: existing.size, chunk_size: CHUNK_BYTES, offset: 0, sha256: existing.sha256 };
+          }
+          if (transfers.size + pendingOpens.size > maxTransfers) throw Error("Достигнут лимит открытых передач.");
           await approve("Разрешить чтение файла " + target + " (" + initial.size + " байт)");
           const handle = await open(target, "r");
           try {
             if (!stableRead(initial, await handle.stat({ bigint: true }))) throw Error("Файл изменился.");
+            const digest = createHash("sha256");
+            if (initial.size > 0n) {
+              for await (const block of handle.createReadStream({ start: 0, end: Number(initial.size - 1n), autoClose: false }))
+                digest.update(block);
+            }
+            if (!stableRead(initial, await handle.stat({ bigint: true }))) throw Error("Файл изменился при проверке SHA-256.");
+            const checksum = digest.digest("hex");
+            size = Number(initial.size);
+            transfers.set(id, { mode, path: target, handle, initial, size, sha256: checksum, lastAccess: Date.now() });
+            return { transfer_id: id, size, chunk_size: CHUNK_BYTES, offset: 0, sha256: checksum };
           } catch (error) {
             await handle.close();
             throw error;
           }
-          size = Number(initial.size);
-          transfers.set(id, { mode, handle, initial, size, lastAccess: Date.now() });
         } else {
           if (size === undefined || sha256 === undefined) throw Error("Для записи нужны size и sha256.");
+          if (!Number.isSafeInteger(size) || size < 0 || size > FILE_LIMIT || !/^[a-f0-9]{64}$/.test(sha256))
+            throw Error("Размер или SHA-256 передачи недопустимы.");
           const folder = await directory(dirname(requested));
           const name = basename(requested);
           if (!name || /[ .]$/.test(name) || /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(name))
             throw Error("Недопустимое имя файла Windows.");
           const final = join(folder, name);
+
+          const completed = completedTransfers.get(id);
+          if (completed) {
+            if (completed.mode !== mode || completed.final !== final || completed.size !== size || completed.sha256 !== sha256)
+              throw Error("Идентификатор передачи уже используется.");
+            await approve("Проверить завершённую передачу файла " + final + " (" + size + " байт)");
+            if (!stableRead(completed.finalStat, await stat(final, { bigint: true })))
+              throw Error("Файл изменился после передачи.");
+            completed.lastAccess = Date.now();
+            return { transfer_id: id, size, chunk_size: CHUNK_BYTES, offset: size, sha256, complete: true };
+          }
+
+          const existing = transfers.get(id);
+          if (existing) {
+            if (existing.busy || existing.mode !== mode || existing.final !== final || existing.size !== size || existing.sha256 !== sha256)
+              throw Error("Идентификатор передачи уже используется.");
+            await approve("Продолжить запись нового файла " + final + " (" + size + " байт, SHA-256 " + sha256 + ")");
+            if (await directory(folder) !== folder) throw Error("Каталог изменился.");
+            existing.lastAccess = Date.now();
+            return { transfer_id: id, size, chunk_size: CHUNK_BYTES, offset: existing.offset, sha256, complete: false };
+          }
+
+          if (transfers.size + pendingOpens.size > maxTransfers) throw Error("Достигнут лимит открытых передач.");
           await requireAbsent(final);
           await approve("Создать файл " + final + "\nРазмер: " + size + "\nSHA-256: " + sha256);
           if (await directory(folder) !== folder) throw Error("Каталог изменился.");
@@ -218,7 +276,7 @@ export function adminHandlers({ approve, env }) {
           const handle = await open(temp, "wx+");
           transfers.set(id, { mode, handle, temp, final, size, sha256, offset: 0, lastAccess: Date.now() });
         }
-        return { transfer_id: id, size, chunk_size: CHUNK_BYTES };
+        return { transfer_id: id, size, chunk_size: CHUNK_BYTES, offset: 0, sha256, complete: false };
       } finally {
         pendingOpens.delete(id);
       }
@@ -262,6 +320,13 @@ export function adminHandlers({ approve, env }) {
     },
 
     async file_commit({ transfer_id: id }) {
+      const completed = completedTransfers.get(id);
+      if (completed) {
+        if (!stableRead(completed.finalStat, await stat(completed.final, { bigint: true })))
+          throw Error("Файл изменился после передачи.");
+        completed.lastAccess = Date.now();
+        return completed.committed;
+      }
       return useTransfer(id, "write", async (transfer) => {
         if (transfer.committed) return transfer.committed;
         if (transfer.offset !== transfer.size) throw Error("Записаны не все блоки.");
@@ -280,11 +345,20 @@ export function adminHandlers({ approve, env }) {
         transfer.handle = undefined;
         await unlink(temp);
         transfer.temp = undefined;
+        transfer.finalStat = await stat(final, { bigint: true });
+        transfer.lastAccess = Date.now();
+        transfers.delete(id);
+        rememberCompleted(id, transfer);
         return transfer.committed;
       });
     },
 
     async file_close({ transfer_id: id }) {
+      const completed = completedTransfers.get(id);
+      if (completed) {
+        completedTransfers.delete(id);
+        return { closed: true };
+      }
       if (!transfers.has(id)) return { closed: true };
       return useTransfer(id, undefined, async (transfer) => {
         await discard(id, transfer);

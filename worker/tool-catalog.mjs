@@ -12,7 +12,7 @@ const descriptions = {
   list_processes:"List process names and memory",
   resource_monitor:"CPU, memory and maximum GPU engine usage",
   get_logs:"Last 20 sanitized job summaries",
-  connection_diagnostics:"Last poll status and transport",
+  connection_diagnostics:"Read-only DNS status, current poll and proxy modes, last HTTPS error class and next poll wait",
   system_status: "Combined system overview: CPU, memory, disk, OS and uptime.",
   cpu_info: "CPU model and logical cores",
   memory_info: "RAM usage and free memory",
@@ -34,7 +34,7 @@ const descriptions = {
   keyboard_text: "Type text; requires local approval",
   keyboard_keys: "Press keys; requires local approval",
   list_local_mcp: "Показать локальные MCP и разрешённые имена инструментов без запуска внешних серверов",
-  call_local_mcp: "Call an allowed local MCP tool; requires local approval",
+  call_local_mcp: "Вызвать инструмент из list_local_mcp. В режиме Auto Terminal Hub одобряет вызов автоматически.",
 };
 import {choices} from "../devices.mjs";
 const dev = {
@@ -125,9 +125,9 @@ const jobId = { type: "string", pattern: "^[0-9a-f-]{36}$", minLength: 36, maxLe
 export const tools = [
   transferSpec,
   {name:"agent_status",description:"Online, paused, build and notifications per device",inputSchema:{type:"object",properties:{},additionalProperties:false},annotations:{readOnlyHint:true}},
-  {name:"job_output",description:"Read latest temporary PowerShell output or completed job result",inputSchema:{type:"object",properties:{job_id:jobId},required:["job_id"],additionalProperties:false},annotations:{readOnlyHint:true}},
+  {name:"job_output",description:"Read latest temporary PowerShell or interactive-session output, or a completed job result",inputSchema:{type:"object",properties:{job_id:jobId},required:["job_id"],additionalProperties:false},annotations:{readOnlyHint:true}},
   {
-    name: "job_submit", description: "Отправить задание без ожидания. До четырёх независимых заданий на новом агенте. Возвращает job_id. Do not resubmit on timeout; use job_status.",
+    name: "job_submit", description: "Отправить задание без ожидания. До 20 совместимых заданий на устройство в пределах согласованного лимита. Возвращает job_id. Do not resubmit on timeout; use job_status.",
     inputSchema: { type: "object", properties: { tool: { type: "string", enum: Object.keys(descriptions) }, args: { type: "object" } }, required: ["tool", "args"], additionalProperties: false },
     annotations: { readOnlyHint: false, destructiveHint: true }
   },

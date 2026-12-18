@@ -14,7 +14,8 @@
                         "browser_status",
                         "display_info",
                         "connection_diagnostics",
-                        "get_logs"
+                        "get_logs",
+                        "list_processes"
                     ],
     "actions":  [
                     "take_screenshot",
@@ -23,7 +24,23 @@
                     "keyboard_text",
                     "keyboard_keys",
                     "open_url",
-                    "youtube_search"
+                    "youtube_search",
+                    "list_local_mcp",
+                    "call_local_mcp",
+                    "powershell_run",
+                    "process_start",
+                    "process_stop",
+                    "start_process",
+                    "read_process_output",
+                    "interact_with_process",
+                    "list_sessions",
+                    "terminate_process",
+                    "directory_list",
+                    "file_open",
+                    "file_read_chunk",
+                    "file_write_chunk",
+                    "file_commit",
+                    "file_close"
                 ],
     "devices":  [
                     "ar",

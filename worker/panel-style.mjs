@@ -69,12 +69,17 @@ export const consoleStyle = `
   .state{display:inline-flex;align-items:center;gap:7px;font-size:13px;font-weight:500}
   .state::before,#legend span::before{content:"";width:7px;height:7px;background:currentColor;border-radius:50%;flex:none}
   .off{color:var(--muted)}.on{color:var(--mint)}
-  .device-stats{display:grid;grid-template-columns:1fr 1.22fr 1fr;gap:8px;margin:12px 0 6px}
+  .device-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:12px 0 6px}
   .device-stats b{display:block;font-size:17px;font-weight:600;overflow-wrap:anywhere}
   .device-card>small{display:block}
+  .tool-metrics{margin-top:10px;padding-top:8px;border-top:1px solid var(--line)}
+  .tool-metrics summary{justify-content:flex-start;min-height:30px}
+  .tool-row{display:grid;grid-template-columns:minmax(80px,.8fr) minmax(0,2fr);gap:8px;padding:7px 0;border-top:1px solid var(--line);font-size:12px}
+  .tool-row code{color:var(--peach);overflow-wrap:anywhere}.tool-row span{color:var(--muted)}
   .quota-main{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin:12px 0 8px}
   .quota-main strong{font-size:32px;line-height:1.15;font-weight:600;letter-spacing:-.04em}
   .quota-main span{color:var(--muted);font-size:14px}
+  .quota-forecast{font-size:13px;color:var(--muted)}
   .quota-track{height:7px;overflow:hidden;background:#383c4a;border-radius:10px;margin:14px 0}
   .quota-track span{display:block;height:100%;background:var(--peach);border-radius:inherit}
   .quota .row{gap:5px 10px}.quota .warn{margin-top:10px}

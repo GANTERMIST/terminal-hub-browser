@@ -29,6 +29,29 @@ export const adminTools = {
     description: "Остановить процесс, запущенный через process_start в текущем сеансе агента. Требует подтверждения на ноутбуке.",
     properties: { process_id: id }, required: ["process_id"],
   },
+  start_process: {
+    description: "Открыть интерактивную сессию PowerShell, CMD, Python, Node.js или WSL. Каждый запуск отдельно проходит местное подтверждение.",
+    properties: { shell: { type: "string", enum: ["powershell", "cmd", "python", "node", "wsl"] }, cwd: path },
+    required: ["shell"],
+  },
+  read_process_output: {
+    description: "Читать вывод интерактивной сессии с позиции offset. Вывод ограничен буфером и может сообщить, если старые данные уже вытеснены.",
+    properties: { session_id: id, offset: integer(0, Number.MAX_SAFE_INTEGER), wait_ms: integer(0, 25000) },
+    required: ["session_id", "offset"], readOnly: true,
+  },
+  interact_with_process: {
+    description: "Передать текст работающей интерактивной сессии. Каждый ввод отдельно проходит местное подтверждение.",
+    properties: { session_id: id, input: string(4096) },
+    required: ["session_id", "input"],
+  },
+  list_sessions: {
+    description: "Показать открытые и завершённые интерактивные сессии агента.",
+    properties: {}, required: [], readOnly: true,
+  },
+  terminate_process: {
+    description: "Остановить процесс интерактивной сессии. Требует отдельного местного подтверждения.",
+    properties: { session_id: id }, required: ["session_id"],
+  },
   directory_list: {
     description: "Показать содержимое каталога по абсолютному пути Windows с подтверждением на ноутбуке.",
     properties: { path, offset: integer(0, 1_000_000), limit: integer(1, 250) },
@@ -36,7 +59,7 @@ export const adminTools = {
   },
   file_open: {
     description: "Открыть двоичную передачу по абсолютному пути с подтверждением на ноутбуке. Для write обязательны size и sha256. Запись создаёт новый файл.",
-    properties: { path, mode: { ...string(5), enum: ["read", "write"] }, size: offset, sha256: hash },
+    properties: { path, mode: { ...string(5), enum: ["read", "write"] }, size: offset, sha256: hash, transfer_id: id },
     required: ["path", "mode"],
   },
   file_read_chunk: {
