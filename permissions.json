@@ -64,6 +64,12 @@
     "localTools":  {
 
                    },
+    "deviceLocalTools":  {
+                             "ar":  {
+                                        "obsidian":  ["list_allowed_directories"],
+                                        "urfu":  ["list_subjects"]
+                                    }
+                         },
     "desktopAutoApproveMs":  null,
     "rememberWorkspace":  false,
     "textFileExtensions":  [

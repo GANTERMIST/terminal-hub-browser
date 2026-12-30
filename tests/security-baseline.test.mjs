@@ -16,7 +16,7 @@ const preview15Actions = [
   "directory_list", "file_open", "file_read_chunk", "file_write_chunk", "file_commit", "file_close",
 ];
 
-test("Профиль Preview 20 в точности повторяет разрешения Preview 15", () => {
+test("Разрешения Preview 15 дополнены двумя операциями чтения только для AR", () => {
   assert.deepEqual(policy, {
     diagnostics: preview15Diagnostics,
     actions: preview15Actions,
@@ -27,6 +27,12 @@ test("Профиль Preview 20 в точности повторяет разр�
     desktopAutoApproveMs: null,
     rememberWorkspace: false,
     localTools: {},
+    deviceLocalTools: {
+      ar: {
+        obsidian: ["list_allowed_directories"],
+        urfu: ["list_subjects"],
+      },
+    },
     textFileExtensions: ["txt", "md", "csv", "json", "yaml", "yml", "toml", "log", "xml", "js", "mjs", "ts", "py", "rs", "go", "c", "cpp", "h", "css", "html"],
     maxTextBytes: 65536,
     maxImageBytes: 768000,
