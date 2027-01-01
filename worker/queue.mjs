@@ -87,6 +87,10 @@ export class TerminalHub extends DurableObject {
     this.sql.exec("CREATE INDEX IF NOT EXISTS jobs_state_created ON jobs(state,created)");
     this.sql.exec("CREATE INDEX IF NOT EXISTS jobs_created ON jobs(created)");
     this.sql.exec("CREATE INDEX IF NOT EXISTS jobs_done_chunks_created ON jobs(created) WHERE tool='file_read_chunk' AND state='done'");
+    // A scope can only constrain jobs that are still queued or claimed.
+    // Delete it atomically with a terminal transition or removal, without scanning history.
+    this.sql.exec("CREATE TRIGGER IF NOT EXISTS jobs_scope_terminal AFTER UPDATE OF state ON jobs WHEN NEW.state NOT IN ('queued','claimed') BEGIN DELETE FROM job_scopes WHERE id=NEW.id; END");
+    this.sql.exec("CREATE TRIGGER IF NOT EXISTS jobs_scope_deleted AFTER DELETE ON jobs BEGIN DELETE FROM job_scopes WHERE id=OLD.id; END");
   }
   openPanel(digest, expires) {
     this.sql.exec("DELETE FROM panel_sessions WHERE expires <= ?", Date.now());
@@ -214,8 +218,17 @@ export class TerminalHub extends DurableObject {
         history={from:innerFrom,to:innerTo,rows:readNetwork(innerFrom,innerTo)};
         this.networkHistory.set(cacheKey,history);
       }
-      const edges=[...readNetwork(fromMinute,leftEnd),...readNetwork(Math.max(leftEnd+1,rightStart),toMinute)];
-      for(const point of [...history.rows,...edges]){
+      // The network sampling granularity is one row per minute. Multiple dashboard
+      // refreshes in that minute have identical bounds unless a new sample arrives.
+      const rightFrom=Math.max(leftEnd+1,rightStart);
+      let edges=history.edges;
+      if(edges?.from!==fromMinute || edges.to!==toMinute ||
+          edges.leftEnd!==leftEnd || edges.rightFrom!==rightFrom){
+        edges={from:fromMinute,to:toMinute,leftEnd,rightFrom,
+          rows:[...readNetwork(fromMinute,leftEnd),...readNetwork(rightFrom,toMinute)]};
+        history.edges=edges;
+      }
+      for(const point of [...history.rows,...edges.rows]){
         const i=point.bucket-first;
         if(i>=0&&i<size)network[i]={rtt:point.rtt};
       }
@@ -272,7 +285,7 @@ export class TerminalHub extends DurableObject {
     const now = Date.now();
     const cleanup = now - this.lastCleanup >= 60000;
     const uncertain = [];
-    let observation, removedTimings;
+    let observation, removedTimings, removedNetworkSamples, writtenNetworkMinute;
     const job = this.ctx.storage.transactionSync(() => {
       const prev = this.seen.get(id);
       const owner = prev ? prev.owner : Array.from(this.sql.exec("SELECT * FROM claim_sessions WHERE device=?", id))[0];
@@ -284,12 +297,21 @@ export class TerminalHub extends DurableObject {
       if (session && prev?.session === session && prev.sequence != null && (sequence == null || sequence <= prev.sequence)) return null;
       if (cleanup) {
         this.expire(now);
-        this.sql.exec("DELETE FROM network_samples WHERE minute<?", Math.floor((now-METRICS_TTL)/60000));
-        removedTimings = this.sql.exec("DELETE FROM timings WHERE claimed<?", now-METRICS_TTL).rowsWritten;
-        this.sql.exec("DELETE FROM tool_metrics WHERE NOT EXISTS (SELECT 1 FROM timings WHERE timings.id=tool_metrics.id)");
-        this.sql.exec("DELETE FROM connections WHERE opened<?", now-METRICS_TTL);
+        const cutoff = now-METRICS_TTL;
+        removedNetworkSamples = this.sql.exec("DELETE FROM network_samples WHERE minute<?", Math.floor(cutoff/60000)).rowsWritten;
+        // Delete only metrics belonging to the indexed expiry range while their timing IDs
+        // still exist. Both deletes are in the same Durable Object transaction.
+        this.sql.exec("DELETE FROM tool_metrics WHERE id IN (SELECT id FROM timings WHERE claimed<?)", cutoff);
+        removedTimings = this.sql.exec("DELETE FROM timings WHERE claimed<?", cutoff).rowsWritten;
+        // Existing databases may contain old orphan records. Reconcile them once per
+        // database, not once per minute; the persistent marker is committed with cleanup.
+        if (!Array.from(this.sql.exec("SELECT version FROM metrics_migrations WHERE version=2")).length) {
+          this.sql.exec("DELETE FROM tool_metrics WHERE NOT EXISTS (SELECT 1 FROM timings WHERE timings.id=tool_metrics.id)");
+          this.sql.exec("DELETE FROM job_scopes WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE jobs.id=job_scopes.id AND state IN ('queued','claimed'))");
+          this.sql.exec("INSERT INTO metrics_migrations VALUES (2)");
+        }
+        this.sql.exec("DELETE FROM connections WHERE opened<?", cutoff);
         this.sql.exec("DELETE FROM jobs WHERE created < ?", now - RESULT_TTL);
-        this.sql.exec("DELETE FROM job_scopes WHERE NOT EXISTS (SELECT 1 FROM jobs WHERE jobs.id=job_scopes.id AND state IN ('queued','claimed'))");
         this.sql.exec("DELETE FROM jobs WHERE tool='file_read_chunk' AND state='done' AND created < ?", now - FILE_CHUNK_TTL);
       }
       const state = busy ? 1 : 0;
@@ -330,6 +352,7 @@ export class TerminalHub extends DurableObject {
       const minute = Math.floor(now/60000);
       if (prev?.minute !== minute || (prev?.rtt == null && rtt != null)) {
         this.sql.exec("INSERT OR REPLACE INTO network_samples VALUES (?,?,?)", id, minute, rtt);
+        writtenNetworkMinute = minute;
       }
       const loadLimit = modernCapacity && Number.isSafeInteger(info.loadLimit) && info.loadLimit >= 1
         ? Math.min(agreed,info.loadLimit) : agreed;
@@ -405,6 +428,25 @@ export class TerminalHub extends DurableObject {
         if (current.claims?.length) current.claims = undefined;
       }
     }
+    // Never invalidate a shared cache until the write transaction has committed.
+    // Historic inner buckets remain valid unless the committed write/removal touches them.
+    if (removedNetworkSamples || writtenNetworkMinute !== undefined) {
+      const cutoffMinute = Math.floor((now-METRICS_TTL)/60000);
+      for (const [key, history] of this.networkHistory) {
+        const inserted = writtenNetworkMinute !== undefined && key.startsWith(id+":");
+        if ((removedNetworkSamples && history.from < cutoffMinute) ||
+            (inserted && writtenNetworkMinute >= history.from && writtenNetworkMinute <= history.to)) {
+          this.networkHistory.delete(key);
+          continue;
+        }
+        const edge = history.edges;
+        if (edge && ((removedNetworkSamples && edge.from < cutoffMinute) ||
+            (inserted && writtenNetworkMinute >= edge.from && writtenNetworkMinute <= edge.to &&
+             (writtenNetworkMinute <= edge.leftEnd || writtenNetworkMinute >= edge.rightFrom)))) {
+          delete history.edges;
+        }
+      }
+    }
     if (observation) this.seen.set(id, observation);
     for (const jobId of uncertain) {
       this.previews.delete(jobId);
@@ -428,10 +470,10 @@ export class TerminalHub extends DurableObject {
       if (!j) return false;
       if (j.state === "claimed" || j.state === "uncertain") {
         this.sql.exec("UPDATE jobs SET state='done',result=? WHERE id=?", encoded, jobId);
-        if (Object.hasOwn(adminTools, j.tool)) this.sql.exec("DELETE FROM job_scopes WHERE id=?", jobId);
         const ms = Number.isSafeInteger(executionMs) && executionMs >= 0 && executionMs <= EXECUTION_TTL ? executionMs : null;
-        this.sql.exec("UPDATE timings SET finished=?,execution=? WHERE id=?", Date.now(), ms, jobId);
-        this.sql.exec("INSERT INTO tool_metrics VALUES (?,?,?,1) ON CONFLICT(id) DO UPDATE SET outcome=excluded.outcome", jobId, j.tool, result.isError === true ? 1 : 0);
+        const updatedTiming = this.sql.exec("UPDATE timings SET finished=?,execution=? WHERE id=?", Date.now(), ms, jobId).rowsWritten;
+        if (updatedTiming)
+          this.sql.exec("INSERT INTO tool_metrics VALUES (?,?,?,1) ON CONFLICT(id) DO UPDATE SET outcome=excluded.outcome", jobId, j.tool, result.isError === true ? 1 : 0);
       } else {
         this.sql.exec("UPDATE tool_metrics SET finish_attempts=finish_attempts+1 WHERE id=?", jobId);
       }
